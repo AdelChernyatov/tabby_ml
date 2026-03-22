@@ -1,0 +1,1 @@
+AutoML-light Billing Platform is a lightweight SaaS/MVP product for training and serving classical machine learning models on tabular data, with a simple credit-based billing system. It allows users to upload datasets, automatically train several baseline models, select the best one by metrics, and run predictions through a web UI or API.
