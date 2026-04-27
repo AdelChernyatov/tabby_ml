@@ -1,0 +1,46 @@
+# Tabby ML Documentation
+
+Tabby ML is an early-stage backend for an AutoML-light SaaS/MVP product. The
+repository currently provides local infrastructure, a minimal FastAPI service,
+and a placeholder worker for a future platform that will train classical models
+on tabular data, select the best model by metrics, store artifacts, and serve
+predictions through an API or web UI.
+
+## Current Snapshot
+
+Implemented today:
+
+- Python entry point in `main.py`.
+- FastAPI application in `app/main.py` with `/`, `/health`, and auth endpoints:
+  `POST /auth/register`, `POST /auth/login`, and `GET /auth/me`.
+- PostgreSQL-backed `User` model with a minimal repository and auth service.
+- Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
+- Worker placeholder in `app/worker.py` that waits for PostgreSQL, Redis, and
+  MinIO before starting a heartbeat loop.
+- Settings object in `app/config.py`.
+- Docker Compose stack with API, worker, PostgreSQL, Redis, MinIO, and MinIO
+  bucket initialization.
+
+Not implemented yet:
+
+- dataset upload API;
+- model training or model registry;
+- billing and credit accounting;
+- prediction endpoints;
+- queue consumer logic;
+- OpenAI SDK, Agents SDK, or Evals API integration.
+
+## Document Map
+
+- [Architecture](architecture.md) describes the current runtime shape and
+  planned component boundaries.
+- [Local Development](local-development.md) explains environment variables,
+  Docker Compose startup, and quick verification commands.
+- [OpenAI Harness](openai-harness.md) defines the intended coordination and
+  evaluation layer for future OpenAI-powered workflows.
+
+## Documentation Rules
+
+Keep documentation evidence-based. If a feature is not represented in code,
+label it as planned. When adding implementation, update the corresponding
+document and include an executable verification command in the change summary.

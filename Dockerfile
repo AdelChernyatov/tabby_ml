@@ -8,4 +8,6 @@ WORKDIR /app
 COPY pyproject.toml README.md main.py ./
 COPY app ./app
 
+RUN pip install --no-cache-dir .
+
 CMD ["python", "main.py"]

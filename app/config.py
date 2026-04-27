@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     postgres_user: str = "tabby"
     postgres_password: str = "tabby"
     postgres_db: str = "tabby_ml"
+    database_url: str | None = None
 
     redis_host: str = "redis"
     redis_port: int = 6379
@@ -23,10 +24,24 @@ class Settings(BaseSettings):
 
     worker_poll_interval: int = 10
 
+    auth_secret_key: str = "change-me-in-local-env"
+    auth_access_token_expire_minutes: int = 60
+
     model_config = {
         "env_file": ".env",
         "case_sensitive": False,
     }
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+
+        return (
+            "postgresql+psycopg://"
+            f"{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
 
 
 settings = Settings()
