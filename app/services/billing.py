@@ -1,0 +1,155 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TypeVar
+
+from sqlalchemy.orm import Session
+
+from app.models.ledger_entry import LedgerEntry
+from app.models.wallet import Wallet
+from app.repositories.ledger import LedgerRepository
+from app.repositories.wallets import WalletRepository
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class RelatedEntity:
+    entity_type: str
+    entity_id: str
+
+
+class BillingError(ValueError):
+    pass
+
+
+class InsufficientBalanceError(BillingError):
+    pass
+
+
+class BillingService:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self.wallets = WalletRepository(db)
+        self.ledger = LedgerRepository(db)
+
+    def get_or_create_wallet(self, user_id: int, *, commit: bool = True) -> Wallet:
+        def operation() -> Wallet:
+            wallet = self.wallets.get_by_user_id(user_id)
+            if wallet:
+                return wallet
+            return self.wallets.create(user_id=user_id)
+
+        return self._run(operation, commit=commit)
+
+    def credit(
+        self,
+        user_id: int,
+        amount: int,
+        operation_type: str,
+        related_entity: RelatedEntity,
+        *,
+        commit: bool = True,
+    ) -> LedgerEntry:
+        return self._apply(
+            user_id=user_id,
+            amount=amount,
+            direction="credit",
+            operation_type=operation_type,
+            related_entity=related_entity,
+            commit=commit,
+        )
+
+    def charge(
+        self,
+        user_id: int,
+        amount: int,
+        operation_type: str,
+        related_entity: RelatedEntity,
+        *,
+        commit: bool = True,
+    ) -> LedgerEntry:
+        return self._apply(
+            user_id=user_id,
+            amount=amount,
+            direction="debit",
+            operation_type=operation_type,
+            related_entity=related_entity,
+            commit=commit,
+        )
+
+    def check_balance(self, user_id: int, amount: int) -> bool:
+        self._validate_amount(amount)
+        wallet = self.wallets.get_by_user_id(user_id)
+        return bool(wallet and wallet.balance >= amount)
+
+    def list_ledger(self, user_id: int) -> list[LedgerEntry]:
+        return self.ledger.list_for_user(user_id)
+
+    def _apply(
+        self,
+        *,
+        user_id: int,
+        amount: int,
+        direction: str,
+        operation_type: str,
+        related_entity: RelatedEntity,
+        commit: bool,
+    ) -> LedgerEntry:
+        self._validate_amount(amount)
+
+        def operation() -> LedgerEntry:
+            existing_entry = self.ledger.get_operation(
+                user_id=user_id,
+                operation_type=operation_type,
+                related_entity_type=related_entity.entity_type,
+                related_entity_id=related_entity.entity_id,
+            )
+            if existing_entry:
+                return existing_entry
+
+            wallet = self.wallets.get_by_user_id_for_update(user_id)
+            if not wallet:
+                wallet = self.wallets.create(user_id=user_id)
+
+            if direction == "debit" and wallet.balance < amount:
+                raise InsufficientBalanceError("Insufficient wallet balance")
+
+            if direction == "credit":
+                balance_after = wallet.balance + amount
+            else:
+                balance_after = wallet.balance - amount
+            wallet.balance = balance_after
+
+            return self.ledger.create(
+                wallet_id=wallet.id,
+                user_id=user_id,
+                amount=amount,
+                direction=direction,
+                operation_type=operation_type,
+                related_entity_type=related_entity.entity_type,
+                related_entity_id=related_entity.entity_id,
+                balance_after=balance_after,
+            )
+
+        return self._run(operation, commit=commit)
+
+    def _run(self, operation: Callable[[], T], *, commit: bool) -> T:
+        if not commit:
+            return operation()
+
+        try:
+            if self.db.in_transaction():
+                result = operation()
+                self.db.commit()
+                return result
+
+            with self.db.begin():
+                return operation()
+        except Exception:
+            self.db.rollback()
+            raise
+
+    @staticmethod
+    def _validate_amount(amount: int) -> None:
+        if amount <= 0:
+            raise BillingError("Amount must be positive")

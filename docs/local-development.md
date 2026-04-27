@@ -26,6 +26,8 @@ Important settings:
 - `MINIO_*` - object storage and bucket configuration.
 - `AUTH_SECRET_KEY` - key used to sign local JWT access tokens.
 - `AUTH_ACCESS_TOKEN_EXPIRE_MINUTES` - access token lifetime.
+- `SIGNUP_BONUS_CREDITS` - integer credits added during registration.
+- `BILLING_TEST_MODE` - enables local `/wallet/topup` calls when true.
 - `WORKER_POLL_INTERVAL` - worker heartbeat interval in seconds.
 
 Do not commit real secrets. The checked-in `.env.example` values are local
@@ -63,20 +65,30 @@ Then check:
 curl http://127.0.0.1:8000/health
 ```
 
-Minimal auth flow:
+Minimal auth and wallet flow:
 
 ```sh
 curl -X POST http://127.0.0.1:8000/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"email":"user@example.com","password":"password123"}'
 
-curl -X POST http://127.0.0.1:8000/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"user@example.com","password":"password123"}'
-
 curl http://127.0.0.1:8000/auth/me \
   -H 'Authorization: Bearer <access_token>'
+
+curl http://127.0.0.1:8000/wallet \
+  -H 'Authorization: Bearer <access_token>'
+
+curl -X POST http://127.0.0.1:8000/wallet/topup \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":500,"idempotency_key":"local-topup-1"}'
+
+curl http://127.0.0.1:8000/wallet/ledger \
+  -H 'Authorization: Bearer <access_token>'
 ```
+
+Registration returns the access token directly and creates the user's wallet
+with the configured signup bonus.
 
 The worker is designed for the Docker Compose network because it waits for
 `postgres`, `redis`, and `minio` hostnames by default.

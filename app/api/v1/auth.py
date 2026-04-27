@@ -14,18 +14,19 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post(
     "/register",
-    response_model=UserResponse,
+    response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def register(
     payload: RegisterRequest,
     db: Annotated[Session, Depends(get_db)],
-) -> User:
+) -> TokenResponse:
     try:
-        return AuthService(db).register(
+        token = AuthService(db).register(
             email=payload.email,
             password=payload.password,
         )
+        return TokenResponse(access_token=token)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

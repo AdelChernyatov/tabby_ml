@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     auth_secret_key: str = "change-me-in-local-env"
     auth_access_token_expire_minutes: int = 60
 
+    signup_bonus_credits: int = 1000
+    billing_test_mode: bool = True
+
     model_config = {
         "env_file": ".env",
         "case_sensitive": False,

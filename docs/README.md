@@ -15,6 +15,8 @@ Implemented today:
   `POST /auth/register`, `POST /auth/login`, and `GET /auth/me`.
 - PostgreSQL-backed `User` model with a minimal repository and auth service.
 - Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
+- Wallet and ledger-backed credit accounting with signup bonuses and local
+  test-mode topups.
 - Worker placeholder in `app/worker.py` that waits for PostgreSQL, Redis, and
   MinIO before starting a heartbeat loop.
 - Settings object in `app/config.py`.
@@ -25,7 +27,6 @@ Not implemented yet:
 
 - dataset upload API;
 - model training or model registry;
-- billing and credit accounting;
 - prediction endpoints;
 - queue consumer logic;
 - OpenAI SDK, Agents SDK, or Evals API integration.

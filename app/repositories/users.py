@@ -17,6 +17,5 @@ class UserRepository:
     def create(self, *, email: str, password_hash: str) -> User:
         user = User(email=email, password_hash=password_hash)
         self.db.add(user)
-        self.db.commit()
-        self.db.refresh(user)
+        self.db.flush()
         return user

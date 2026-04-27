@@ -12,15 +12,20 @@ Paths:
 - `app/main.py` - FastAPI application and route registration.
 - `app/api/server.py` - Uvicorn launcher used by Docker Compose.
 - `app/api/v1/auth.py` - auth routes.
+- `app/api/v1/wallet.py` - wallet and ledger routes.
 
 The API service uses FastAPI. It currently exposes:
 
 - `GET /` - returns a JSON message that the API is running.
 - `GET /health` - returns a JSON health payload with configured dependency
   hostnames.
-- `POST /auth/register` - creates a user with a hashed password.
+- `POST /auth/register` - creates a user, wallet, signup bonus ledger entry,
+  and returns a Bearer access token.
 - `POST /auth/login` - verifies credentials and returns a Bearer access token.
 - `GET /auth/me` - returns the current user from the Bearer token.
+- `GET /wallet` - returns the current user's wallet balance.
+- `GET /wallet/ledger` - returns the current user's credit ledger.
+- `POST /wallet/topup` - adds local test-mode credits idempotently.
 
 The auth code is split into small backend layers:
 
@@ -31,9 +36,16 @@ The auth code is split into small backend layers:
 - `app/api/deps.py` - `get_current_user` dependency.
 - `app/core/security.py` - password hashing and HS256 JWT helpers.
 
+Billing uses the same SQLAlchemy session boundary:
+
+- `app/models/wallet.py` - one integer-credit wallet per user.
+- `app/models/ledger_entry.py` - credit/debit history with an idempotency
+  constraint on user, operation type, and related entity.
+- `app/services/billing.py` - `credit`, `charge`, and `check_balance` logic.
+
 The API creates the current SQLAlchemy metadata on startup for local MVP
 development. Alembic migrations are still planned. The API does not yet connect
-to Redis, MinIO, training code, billing logic, or OpenAI APIs.
+to Redis, MinIO, training code, paid billing providers, or OpenAI APIs.
 
 ### Worker Service
 
@@ -42,8 +54,8 @@ Path: `app/worker.py`
 The worker waits until PostgreSQL, Redis, and MinIO TCP ports are reachable. It
 then enters a heartbeat loop controlled by `WORKER_POLL_INTERVAL`.
 
-The queue consumer, training orchestration, billing updates, artifact handling,
-and OpenAI Harness integration are not implemented yet.
+The queue consumer, training orchestration, paid billing provider integration,
+artifact handling, and OpenAI Harness integration are not implemented yet.
 
 ### Settings
 
@@ -53,6 +65,8 @@ Settings are defined with `pydantic_settings.BaseSettings` and read from `.env`.
 The settings file covers API, PostgreSQL, Redis, MinIO, and worker polling
 configuration, plus auth token settings. The SQLAlchemy database URL is derived
 from the PostgreSQL settings unless `DATABASE_URL` is provided directly.
+Billing settings cover the signup bonus amount and whether local test topups
+are enabled.
 
 ### Infrastructure
 
