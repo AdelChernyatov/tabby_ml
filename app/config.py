@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     redis_host: str = "redis"
     redis_port: int = 6379
+    celery_broker_url: str | None = None
+    celery_result_backend: str | None = None
 
     minio_host: str = "minio"
     minio_api_port: int = 9000
@@ -46,6 +48,18 @@ class Settings(BaseSettings):
             f"{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def resolved_celery_broker_url(self) -> str:
+        if self.celery_broker_url:
+            return self.celery_broker_url
+        return f"redis://{self.redis_host}:{self.redis_port}/0"
+
+    @property
+    def resolved_celery_result_backend(self) -> str:
+        if self.celery_result_backend:
+            return self.celery_result_backend
+        return f"redis://{self.redis_host}:{self.redis_port}/1"
 
 
 settings = Settings()

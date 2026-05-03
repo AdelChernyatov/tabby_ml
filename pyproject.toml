@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "celery[redis]>=5.4.0",
     "fastapi>=0.115.0",
     "pydantic-settings>=2.6.0",
     "psycopg[binary]>=3.2.0",

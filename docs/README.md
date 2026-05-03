@@ -19,8 +19,8 @@ Implemented today:
   test-mode topups.
 - Promo code redemption with one redemption per user and `promo_bonus` ledger
   entries.
-- Worker placeholder in `app/worker.py` that waits for PostgreSQL, Redis, and
-  MinIO before starting a heartbeat loop.
+- Celery worker configuration with Redis-backed task queue.
+- Training task endpoints for queue smoke checks and fake training jobs.
 - Settings object in `app/config.py`.
 - Docker Compose stack with API, worker, PostgreSQL, Redis, MinIO, and MinIO
   bucket initialization.
@@ -30,7 +30,7 @@ Not implemented yet:
 - dataset upload API;
 - model training or model registry;
 - prediction endpoints;
-- queue consumer logic;
+- real model training or persisted training job tracking;
 - OpenAI SDK, Agents SDK, or Evals API integration.
 
 ## Document Map

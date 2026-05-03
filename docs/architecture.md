@@ -14,6 +14,7 @@ Paths:
 - `app/api/v1/auth.py` - auth routes.
 - `app/api/v1/wallet.py` - wallet and ledger routes.
 - `app/api/v1/promo.py` - promo redemption and local admin promo routes.
+- `app/api/v1/training.py` - Celery-backed training task endpoints.
 
 The API service uses FastAPI. It currently exposes:
 
@@ -31,6 +32,11 @@ The API service uses FastAPI. It currently exposes:
   user and credits the user's wallet.
 - `POST /admin/promo` - creates or updates promo codes while
   `BILLING_TEST_MODE=true`.
+- `POST /training/test-task` - enqueues a minimal Celery ping task.
+- `POST /training/fake` - enqueues a fake training task with `dataset_id` and
+  `target_column`.
+- `GET /training/tasks/{task_id}` - returns Celery task status and, when
+  complete, the task result or error.
 
 The auth code is split into small backend layers:
 
@@ -58,27 +64,39 @@ Promo codes are stored and redeemed through the billing boundary:
   `BillingService.credit(..., "promo_bonus", ...)` orchestration.
 
 The API creates the current SQLAlchemy metadata on startup for local MVP
-development. Alembic migrations are still planned. The API does not yet connect
-to Redis, MinIO, training code, paid billing providers, or OpenAI APIs.
+development. Alembic migrations are still planned. The API now connects to
+Redis through Celery to enqueue background tasks. It does not yet connect to
+MinIO, real training code, paid billing providers, or OpenAI APIs.
 
 ### Worker Service
 
-Path: `app/worker.py`
+Paths:
 
-The worker waits until PostgreSQL, Redis, and MinIO TCP ports are reachable. It
-then enters a heartbeat loop controlled by `WORKER_POLL_INTERVAL`.
+- `app/workers/celery_app.py` - Celery application configuration.
+- `app/workers/tasks.py` - registered Celery tasks.
+- `app/worker.py` - legacy placeholder loop, no longer used by Docker Compose.
 
-The queue consumer, training orchestration, paid billing provider integration,
-artifact handling, and OpenAI Harness integration are not implemented yet.
+The Docker Compose `worker` service runs a Celery worker with Redis as the
+broker and result backend. Implemented tasks are:
+
+- `worker.ping` - returns a minimal `{"status": "ok"}` payload for queue
+  verification.
+- `training.fake_train` - sleeps briefly and returns fake model metrics for a
+  supplied dataset id and target column.
+
+Real training orchestration, paid billing provider integration, artifact
+handling, and OpenAI Harness integration are not implemented yet.
 
 ### Settings
 
 Path: `app/config.py`
 
 Settings are defined with `pydantic_settings.BaseSettings` and read from `.env`.
-The settings file covers API, PostgreSQL, Redis, MinIO, and worker polling
-configuration, plus auth token settings. The SQLAlchemy database URL is derived
-from the PostgreSQL settings unless `DATABASE_URL` is provided directly.
+The settings file covers API, PostgreSQL, Redis, Celery, MinIO, and worker
+polling configuration, plus auth token settings. The SQLAlchemy database URL is
+derived from the PostgreSQL settings unless `DATABASE_URL` is provided directly.
+Celery broker and result backend URLs are derived from Redis unless
+`CELERY_BROKER_URL` or `CELERY_RESULT_BACKEND` is provided directly.
 Billing settings cover the signup bonus amount, whether local test topups are
 enabled, and startup promo code seeding through `PROMO_SEED_CODES`.
 
@@ -89,7 +107,7 @@ Path: `docker-compose.yml`
 The local stack contains:
 
 - `api` - runs `python -m app.api.server`.
-- `worker` - runs `python -m app.worker`.
+- `worker` - runs `celery -A app.workers.celery_app:celery_app worker`.
 - `postgres` - PostgreSQL 16 with a healthcheck.
 - `redis` - Redis 7 with append-only persistence and a healthcheck.
 - `minio` - object storage.
@@ -121,7 +139,8 @@ The intended end-to-end flow is:
 
 1. User uploads a dataset and selects a target column.
 2. API validates the request and records a training job.
-3. Worker consumes the job and trains baseline models.
+3. Worker consumes the job and trains baseline models. Currently only a fake
+   training task is implemented.
 4. Worker stores model artifacts in MinIO and metadata in PostgreSQL.
 5. Billing logic accounts for consumed credits.
 6. API exposes model status, metrics, and prediction endpoints.

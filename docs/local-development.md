@@ -7,7 +7,7 @@
 - A `.env` file based on `.env.example`.
 
 Runtime dependencies are declared in `pyproject.toml`. The API uses FastAPI,
-SQLAlchemy, psycopg, Uvicorn, and pydantic-settings.
+SQLAlchemy, psycopg, Uvicorn, Celery, Redis, and pydantic-settings.
 
 ## Environment
 
@@ -23,6 +23,10 @@ Important settings:
 - `POSTGRES_*` - database service configuration.
 - `DATABASE_URL` - optional complete SQLAlchemy database URL override.
 - `REDIS_HOST`, `REDIS_PORT` - Redis service configuration.
+- `CELERY_BROKER_URL` - optional complete Celery broker URL. Defaults to Redis
+  database 0 from `REDIS_HOST` and `REDIS_PORT`.
+- `CELERY_RESULT_BACKEND` - optional complete Celery result backend URL.
+  Defaults to Redis database 1 from `REDIS_HOST` and `REDIS_PORT`.
 - `MINIO_*` - object storage and bucket configuration.
 - `AUTH_SECRET_KEY` - key used to sign local JWT access tokens.
 - `AUTH_ACCESS_TOKEN_EXPIRE_MINUTES` - access token lifetime.
@@ -46,6 +50,7 @@ Expected services:
 
 - API on `http://localhost:8000` by default.
 - API health endpoint at `http://localhost:8000/health`.
+- Celery worker consuming from Redis.
 - MinIO console on `http://localhost:9001` by default.
 
 ## Quick Local Checks
@@ -99,8 +104,27 @@ Registration returns the access token directly and creates the user's wallet
 with the configured signup bonus. Promo redemption adds a `promo_bonus` ledger
 entry and cannot be repeated by the same user.
 
-The worker is designed for the Docker Compose network because it waits for
-`postgres`, `redis`, and `minio` hostnames by default.
+Minimal Celery queue check while the Docker Compose stack is running:
+
+```sh
+curl -X POST http://127.0.0.1:8000/training/test-task
+
+curl http://127.0.0.1:8000/training/tasks/<task_id>
+```
+
+Fake training task:
+
+```sh
+curl -X POST http://127.0.0.1:8000/training/fake \
+  -H 'Content-Type: application/json' \
+  -d '{"dataset_id":"dataset-1","target_column":"price"}'
+
+curl http://127.0.0.1:8000/training/tasks/<task_id>
+```
+
+The worker is designed for the Docker Compose network because Celery connects
+to `redis` by default. For non-Docker local runs, set `REDIS_HOST=127.0.0.1` or
+provide explicit `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` values.
 
 ## Documentation Checks
 
