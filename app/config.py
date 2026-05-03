@@ -29,6 +29,7 @@ class Settings(BaseSettings):
 
     signup_bonus_credits: int = 1000
     billing_test_mode: bool = True
+    promo_seed_codes: str = ""
 
     model_config = {
         "env_file": ".env",

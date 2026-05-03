@@ -17,6 +17,8 @@ Implemented today:
 - Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
 - Wallet and ledger-backed credit accounting with signup bonuses and local
   test-mode topups.
+- Promo code redemption with one redemption per user and `promo_bonus` ledger
+  entries.
 - Worker placeholder in `app/worker.py` that waits for PostgreSQL, Redis, and
   MinIO before starting a heartbeat loop.
 - Settings object in `app/config.py`.

@@ -13,6 +13,7 @@ Paths:
 - `app/api/server.py` - Uvicorn launcher used by Docker Compose.
 - `app/api/v1/auth.py` - auth routes.
 - `app/api/v1/wallet.py` - wallet and ledger routes.
+- `app/api/v1/promo.py` - promo redemption and local admin promo routes.
 
 The API service uses FastAPI. It currently exposes:
 
@@ -26,6 +27,10 @@ The API service uses FastAPI. It currently exposes:
 - `GET /wallet` - returns the current user's wallet balance.
 - `GET /wallet/ledger` - returns the current user's credit ledger.
 - `POST /wallet/topup` - adds local test-mode credits idempotently.
+- `POST /promo/redeem` - redeems an active, unexpired promo code once per
+  user and credits the user's wallet.
+- `POST /admin/promo` - creates or updates promo codes while
+  `BILLING_TEST_MODE=true`.
 
 The auth code is split into small backend layers:
 
@@ -42,6 +47,15 @@ Billing uses the same SQLAlchemy session boundary:
 - `app/models/ledger_entry.py` - credit/debit history with an idempotency
   constraint on user, operation type, and related entity.
 - `app/services/billing.py` - `credit`, `charge`, and `check_balance` logic.
+
+Promo codes are stored and redeemed through the billing boundary:
+
+- `app/models/promo.py` - promo code definitions and per-user redemption
+  records.
+- `app/repositories/promos.py` - promo lookup, seed upsert, and redemption
+  persistence helpers.
+- `app/services/promo.py` - active/expiry/redeemed checks and
+  `BillingService.credit(..., "promo_bonus", ...)` orchestration.
 
 The API creates the current SQLAlchemy metadata on startup for local MVP
 development. Alembic migrations are still planned. The API does not yet connect
@@ -65,8 +79,8 @@ Settings are defined with `pydantic_settings.BaseSettings` and read from `.env`.
 The settings file covers API, PostgreSQL, Redis, MinIO, and worker polling
 configuration, plus auth token settings. The SQLAlchemy database URL is derived
 from the PostgreSQL settings unless `DATABASE_URL` is provided directly.
-Billing settings cover the signup bonus amount and whether local test topups
-are enabled.
+Billing settings cover the signup bonus amount, whether local test topups are
+enabled, and startup promo code seeding through `PROMO_SEED_CODES`.
 
 ### Infrastructure
 

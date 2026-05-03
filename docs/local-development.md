@@ -28,6 +28,9 @@ Important settings:
 - `AUTH_ACCESS_TOKEN_EXPIRE_MINUTES` - access token lifetime.
 - `SIGNUP_BONUS_CREDITS` - integer credits added during registration.
 - `BILLING_TEST_MODE` - enables local `/wallet/topup` calls when true.
+- `PROMO_SEED_CODES` - comma-separated startup promo seed entries in
+  `code:credits:active|inactive:expires_at` format. Leave `expires_at` empty
+  for no expiry, or use an ISO 8601 datetime.
 - `WORKER_POLL_INTERVAL` - worker heartbeat interval in seconds.
 
 Do not commit real secrets. The checked-in `.env.example` values are local
@@ -83,12 +86,18 @@ curl -X POST http://127.0.0.1:8000/wallet/topup \
   -H 'Content-Type: application/json' \
   -d '{"amount":500,"idempotency_key":"local-topup-1"}'
 
+curl -X POST http://127.0.0.1:8000/promo/redeem \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"WELCOME500"}'
+
 curl http://127.0.0.1:8000/wallet/ledger \
   -H 'Authorization: Bearer <access_token>'
 ```
 
 Registration returns the access token directly and creates the user's wallet
-with the configured signup bonus.
+with the configured signup bonus. Promo redemption adds a `promo_bonus` ledger
+entry and cannot be repeated by the same user.
 
 The worker is designed for the Docker Compose network because it waits for
 `postgres`, `redis`, and `minio` hostnames by default.
