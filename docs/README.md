@@ -19,6 +19,8 @@ Implemented today:
   test-mode topups.
 - Promo code redemption with one redemption per user and `promo_bonus` ledger
   entries.
+- Analyze-only dataset upload endpoint for `.csv` and `.xlsx` files that
+  returns schema, target options, and preview rows without persisting the file.
 - Celery worker configuration with Redis-backed task queue.
 - Training task endpoints for queue smoke checks and fake training jobs.
 - Settings object in `app/config.py`.
@@ -27,9 +29,9 @@ Implemented today:
 
 Not implemented yet:
 
-- dataset upload API;
 - model training or model registry;
 - prediction endpoints;
+- persisted dataset storage and training pipeline handoff;
 - real model training or persisted training job tracking;
 - OpenAI SDK, Agents SDK, or Evals API integration.
 

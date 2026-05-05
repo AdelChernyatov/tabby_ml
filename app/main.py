@@ -8,6 +8,7 @@ from app import models  # noqa: F401
 from app.api.v1 import (
     admin_promo_router,
     auth_router,
+    datasets_router,
     promo_router,
     training_router,
     wallet_router,
@@ -41,6 +42,7 @@ app.include_router(auth_router)
 app.include_router(wallet_router)
 app.include_router(promo_router)
 app.include_router(admin_promo_router)
+app.include_router(datasets_router)
 app.include_router(training_router)
 
 

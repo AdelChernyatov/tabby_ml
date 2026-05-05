@@ -128,6 +128,18 @@ Registration returns the access token directly and creates the user's wallet
 with the configured signup bonus. Promo redemption adds a `promo_bonus` ledger
 entry and cannot be repeated by the same user.
 
+Analyze a local dataset upload without persisting the file:
+
+```sh
+curl -X POST http://127.0.0.1:8000/datasets/analyze \
+  -H 'Authorization: Bearer <access_token>' \
+  -F 'file=@/path/to/dataset.csv'
+```
+
+The endpoint supports `.csv` with pandas defaults and `.xlsx` using the first
+worksheet. It returns schema, target options, and 20 preview rows, then discards
+the uploaded bytes. Current local uploads are limited to 10 MB.
+
 Minimal Celery queue check while the Docker Compose stack is running:
 
 ```sh

@@ -14,6 +14,7 @@ Paths:
 - `app/api/v1/auth.py` - auth routes.
 - `app/api/v1/wallet.py` - wallet and ledger routes.
 - `app/api/v1/promo.py` - promo redemption and local admin promo routes.
+- `app/api/v1/datasets.py` - analyze-only dataset upload route.
 - `app/api/v1/training.py` - Celery-backed training task endpoints.
 
 The API service uses FastAPI. It currently exposes:
@@ -32,6 +33,11 @@ The API service uses FastAPI. It currently exposes:
   user and credits the user's wallet.
 - `POST /admin/promo` - creates or updates promo codes while
   `BILLING_TEST_MODE=true`.
+- `POST /datasets/analyze` - accepts an authenticated multipart `.csv` or
+  `.xlsx` upload, parses it during the request, and returns filename, file
+  type, row count, column count, column profiles, target options, and up to 20
+  preview rows. The endpoint does not persist the file, selected target, or
+  dataset metadata.
 - `POST /training/test-task` - enqueues a minimal Celery ping task.
 - `POST /training/fake` - enqueues a fake training task with `dataset_id` and
   `target_column`.
@@ -66,7 +72,10 @@ Promo codes are stored and redeemed through the billing boundary:
 The API creates the current SQLAlchemy metadata on startup for local MVP
 development. Alembic migrations are still planned. The API now connects to
 Redis through Celery to enqueue background tasks. It does not yet connect to
-MinIO, real training code, paid billing providers, or OpenAI APIs.
+MinIO, real training code, paid billing providers, or OpenAI APIs. Dataset
+analysis is intentionally request-scoped for the current MVP; future dataset
+ingestion should introduce explicit object storage and metadata contracts before
+training workers consume uploaded data.
 
 The API configures application logging at startup and writes JSON lines to
 standard output. A FastAPI middleware assigns or propagates `X-Request-ID`, adds
@@ -91,8 +100,9 @@ broker and result backend. Implemented tasks are:
 - `training.fake_train` - sleeps briefly and returns fake model metrics for a
   supplied dataset id and target column.
 
-Real training orchestration, paid billing provider integration, artifact
-handling, and OpenAI Harness integration are not implemented yet.
+Real training orchestration, paid billing provider integration, persisted
+dataset handoff, artifact handling, and OpenAI Harness integration are not
+implemented yet.
 
 The worker shares the same JSON stdout logging configuration. Celery task
 lifecycle signals emit structured events for worker readiness, task start, task
