@@ -7,7 +7,8 @@
 - A `.env` file based on `.env.example`.
 
 Runtime dependencies are declared in `pyproject.toml`. The API uses FastAPI,
-SQLAlchemy, psycopg, Uvicorn, Celery, Redis, and pydantic-settings.
+SQLAlchemy, psycopg, Uvicorn, Celery, Redis, MinIO, pandas, scikit-learn,
+CatBoost, and pydantic-settings.
 
 ## Environment
 
@@ -128,6 +129,18 @@ Registration returns the access token directly and creates the user's wallet
 with the configured signup bonus. Promo redemption adds a `promo_bonus` ledger
 entry and cannot be repeated by the same user.
 
+Persist a local dataset upload for training:
+
+```sh
+curl -X POST http://127.0.0.1:8000/datasets \
+  -H 'Authorization: Bearer <access_token>' \
+  -F 'file=@/path/to/dataset.csv'
+```
+
+The response includes `dataset_id`, schema/profile information, target options,
+and preview rows. The original dataset file is stored in MinIO and metadata is
+stored in PostgreSQL.
+
 Analyze a local dataset upload without persisting the file:
 
 ```sh
@@ -137,8 +150,8 @@ curl -X POST http://127.0.0.1:8000/datasets/analyze \
 ```
 
 The endpoint supports `.csv` with pandas defaults and `.xlsx` using the first
-worksheet. It returns schema, target options, and 20 preview rows, then discards
-the uploaded bytes. Current local uploads are limited to 10 MB.
+worksheet. Both dataset endpoints return schema, target options, and 20 preview
+rows. Current local uploads are limited to 10 MB.
 
 Minimal Celery queue check while the Docker Compose stack is running:
 
@@ -157,6 +170,32 @@ curl -X POST http://127.0.0.1:8000/training/fake \
 
 curl http://127.0.0.1:8000/training/tasks/<task_id>
 ```
+
+Persisted async model training:
+
+```sh
+curl -X POST http://127.0.0.1:8000/training/regression/linreg \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"dataset_id":1,"target_column":"price"}'
+
+curl http://127.0.0.1:8000/training/jobs/<job_id> \
+  -H 'Authorization: Bearer <access_token>'
+```
+
+Available model endpoints are:
+
+- `/training/regression/linreg`
+- `/training/regression/randomforest`
+- `/training/regression/catboost`
+- `/training/classification/logreg`
+- `/training/classification/randomforest`
+- `/training/classification/catboost`
+
+Training jobs run in Celery. V1 requires numeric feature columns only. Regression
+jobs return `mae`, `rmse`, and `r2`; classification jobs return `accuracy`,
+`precision_macro`, `recall_macro`, and `f1_macro`. V1 does not charge credits,
+store model artifacts, or expose prediction endpoints.
 
 The worker is designed for the Docker Compose network because Celery connects
 to `redis` by default. For non-Docker local runs, set `REDIS_HOST=127.0.0.1` or

@@ -1,10 +1,9 @@
 # Tabby ML Documentation
 
 Tabby ML is an early-stage backend for an AutoML-light SaaS/MVP product. The
-repository currently provides local infrastructure, a minimal FastAPI service,
-and a placeholder worker for a future platform that will train classical models
-on tabular data, select the best model by metrics, store artifacts, and serve
-predictions through an API or web UI.
+repository currently provides local infrastructure, a FastAPI service, a Celery
+worker, persisted dataset uploads, and first-pass async training jobs for
+classical models on tabular data.
 
 ## Current Snapshot
 
@@ -19,20 +18,22 @@ Implemented today:
   test-mode topups.
 - Promo code redemption with one redemption per user and `promo_bonus` ledger
   entries.
-- Analyze-only dataset upload endpoint for `.csv` and `.xlsx` files that
-  returns schema, target options, and preview rows without persisting the file.
+- Dataset upload endpoints for `.csv` and `.xlsx` files, including persisted
+  MinIO-backed uploads and analyze-only previews.
 - Celery worker configuration with Redis-backed task queue.
-- Training task endpoints for queue smoke checks and fake training jobs.
+- Training task endpoints for queue smoke checks, fake training jobs, and
+  persisted async jobs for Linear Regression, Logistic Regression, Random
+  Forest, and CatBoost.
 - Settings object in `app/config.py`.
 - Docker Compose stack with API, worker, PostgreSQL, Redis, MinIO, and MinIO
   bucket initialization.
 
 Not implemented yet:
 
-- model training or model registry;
+- model registry or model artifact storage;
 - prediction endpoints;
-- persisted dataset storage and training pipeline handoff;
-- real model training or persisted training job tracking;
+- automated best-model selection;
+- billing charges for model training;
 - OpenAI SDK, Agents SDK, or Evals API integration.
 
 ## Document Map

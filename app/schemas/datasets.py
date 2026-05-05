@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class DatasetColumnProfile(BaseModel):
@@ -19,3 +19,9 @@ class DatasetAnalyzeResponse(BaseModel):
     columns: list[DatasetColumnProfile]
     target_options: list[str]
     preview: list[dict[str, Any]]
+
+
+class DatasetCreateResponse(DatasetAnalyzeResponse):
+    model_config = ConfigDict(from_attributes=True)
+
+    dataset_id: int

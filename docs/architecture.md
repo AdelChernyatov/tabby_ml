@@ -15,7 +15,7 @@ Paths:
 - `app/api/v1/wallet.py` - wallet and ledger routes.
 - `app/api/v1/promo.py` - promo redemption and local admin promo routes.
 - `app/api/v1/datasets.py` - analyze-only dataset upload route.
-- `app/api/v1/training.py` - Celery-backed training task endpoints.
+- `app/api/v1/training.py` - Celery-backed training job endpoints.
 
 The API service uses FastAPI. It currently exposes:
 
@@ -33,6 +33,11 @@ The API service uses FastAPI. It currently exposes:
   user and credits the user's wallet.
 - `POST /admin/promo` - creates or updates promo codes while
   `BILLING_TEST_MODE=true`.
+- `POST /datasets` - accepts an authenticated multipart `.csv` or `.xlsx`
+  upload, parses and profiles it, stores the original file in MinIO, stores
+  dataset metadata in PostgreSQL, and returns `dataset_id`, filename, file
+  type, row count, column count, column profiles, target options, and up to 20
+  preview rows.
 - `POST /datasets/analyze` - accepts an authenticated multipart `.csv` or
   `.xlsx` upload, parses it during the request, and returns filename, file
   type, row count, column count, column profiles, target options, and up to 20
@@ -41,6 +46,20 @@ The API service uses FastAPI. It currently exposes:
 - `POST /training/test-task` - enqueues a minimal Celery ping task.
 - `POST /training/fake` - enqueues a fake training task with `dataset_id` and
   `target_column`.
+- `POST /training/regression/linreg` - creates an authenticated async training
+  job for scikit-learn Linear Regression.
+- `POST /training/regression/randomforest` - creates an authenticated async
+  training job for scikit-learn Random Forest regression.
+- `POST /training/regression/catboost` - creates an authenticated async
+  training job for CatBoost regression.
+- `POST /training/classification/logreg` - creates an authenticated async
+  training job for scikit-learn Logistic Regression.
+- `POST /training/classification/randomforest` - creates an authenticated async
+  training job for scikit-learn Random Forest classification.
+- `POST /training/classification/catboost` - creates an authenticated async
+  training job for CatBoost classification.
+- `GET /training/jobs/{job_id}` - returns the authenticated user's persisted
+  training job status, selected task/model type, metrics, and error details.
 - `GET /training/tasks/{task_id}` - returns Celery task status and, when
   complete, the task result or error.
 
@@ -71,11 +90,9 @@ Promo codes are stored and redeemed through the billing boundary:
 
 The API creates the current SQLAlchemy metadata on startup for local MVP
 development. Alembic migrations are still planned. The API now connects to
-Redis through Celery to enqueue background tasks. It does not yet connect to
-MinIO, real training code, paid billing providers, or OpenAI APIs. Dataset
-analysis is intentionally request-scoped for the current MVP; future dataset
-ingestion should introduce explicit object storage and metadata contracts before
-training workers consume uploaded data.
+Redis through Celery to enqueue background tasks and to MinIO for persisted
+dataset uploads. Real model artifact storage, paid billing providers, and
+OpenAI APIs are not implemented.
 
 The API configures application logging at startup and writes JSON lines to
 standard output. A FastAPI middleware assigns or propagates `X-Request-ID`, adds
@@ -99,10 +116,13 @@ broker and result backend. Implemented tasks are:
   verification.
 - `training.fake_train` - sleeps briefly and returns fake model metrics for a
   supplied dataset id and target column.
+- `training.train_model` - loads a persisted dataset from MinIO, validates
+  numeric feature-only training data, trains the selected scikit-learn or
+  CatBoost model, writes compact metrics to PostgreSQL, and marks the training
+  job completed or failed.
 
-Real training orchestration, paid billing provider integration, persisted
-dataset handoff, artifact handling, and OpenAI Harness integration are not
-implemented yet.
+Paid billing provider integration, model artifact handling, prediction serving,
+and OpenAI Harness integration are not implemented yet.
 
 The worker shares the same JSON stdout logging configuration. Celery task
 lifecycle signals emit structured events for worker readiness, task start, task
@@ -149,9 +169,9 @@ logging calls.
 The README describes a platform for tabular AutoML with billing. The expected
 future boundaries are:
 
-- dataset ingestion and validation;
-- training job creation and queueing;
-- classical ML baseline training;
+- extended dataset ingestion and validation;
+- richer training job creation and queueing;
+- broader classical ML baseline training;
 - model metric comparison and selection;
 - artifact storage in MinIO;
 - metadata and billing state in PostgreSQL;
@@ -166,12 +186,13 @@ until those contracts exist.
 
 The intended end-to-end flow is:
 
-1. User uploads a dataset and selects a target column.
-2. API validates the request and records a training job.
-3. Worker consumes the job and trains baseline models. Currently only a fake
-   training task is implemented.
-4. Worker stores model artifacts in MinIO and metadata in PostgreSQL.
-5. Billing logic accounts for consumed credits.
-6. API exposes model status, metrics, and prediction endpoints.
+1. User uploads a dataset; the API stores the file in MinIO and metadata in
+   PostgreSQL.
+2. User selects a target column and one of the supported training endpoints.
+3. API validates ownership and records a queued training job.
+4. Worker consumes the job, loads the dataset from MinIO, trains the selected
+   model, and writes metrics/status to PostgreSQL.
+5. Future billing logic accounts for consumed credits.
+6. Future API endpoints expose model artifacts and predictions.
 7. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
    around these product flows once the contracts are implemented.

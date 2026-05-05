@@ -2,8 +2,14 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
+from sqlalchemy.orm import Session
+
+from app.models.dataset import Dataset
+from app.repositories.datasets import DatasetRepository
+from app.services.storage import ObjectStorageService
 
 MAX_DATASET_UPLOAD_BYTES = 10 * 1024 * 1024
 DATASET_PREVIEW_ROWS = 20
@@ -40,11 +46,7 @@ class DatasetAnalysis:
 
 class DatasetAnalyzer:
     def analyze(self, filename: str, content: bytes) -> DatasetAnalysis:
-        file_type = self._get_supported_file_type(filename)
-        if not content:
-            raise DatasetAnalyzeError("Dataset file is empty")
-
-        dataframe, sheet_name = self._read_dataframe(file_type, content)
+        file_type, dataframe, sheet_name = self.load_dataframe(filename, content)
         if dataframe.shape[0] == 0 or dataframe.shape[1] == 0:
             raise DatasetAnalyzeError("Dataset must contain rows and columns")
 
@@ -70,6 +72,14 @@ class DatasetAnalyzer:
             target_options=target_options,
             preview=self._build_preview(dataframe),
         )
+
+    def load_dataframe(self, filename: str, content: bytes) -> tuple[str, pd.DataFrame, str | None]:
+        file_type = self._get_supported_file_type(filename)
+        if not content:
+            raise DatasetAnalyzeError("Dataset file is empty")
+
+        dataframe, sheet_name = self._read_dataframe(file_type, content)
+        return file_type, self._normalize_column_names(dataframe), sheet_name
 
     def _get_supported_file_type(self, filename: str) -> str:
         file_type = Path(filename).suffix.lower()
@@ -128,3 +138,55 @@ class DatasetAnalyzer:
             except ValueError:
                 return value
         return value
+
+
+class DatasetPersistenceService:
+    def __init__(
+        self,
+        db: Session,
+        storage: ObjectStorageService | None = None,
+        analyzer: DatasetAnalyzer | None = None,
+    ) -> None:
+        self.db = db
+        self.storage = storage or ObjectStorageService()
+        self.analyzer = analyzer or DatasetAnalyzer()
+
+    def create_dataset(self, user_id: int, filename: str, content: bytes) -> Dataset:
+        analysis = self.analyzer.analyze(filename, content)
+        object_key = self._build_object_key(user_id, filename, analysis.file_type)
+        self.storage.put_bytes(
+            object_key,
+            content,
+            content_type=self._content_type_for(analysis.file_type),
+        )
+
+        columns = [
+            {
+                "name": column.name,
+                "inferred_dtype": column.inferred_dtype,
+                "nullable": column.nullable,
+                "missing_count": column.missing_count,
+            }
+            for column in analysis.columns
+        ]
+        return DatasetRepository(self.db).create(
+            user_id=user_id,
+            filename=analysis.filename,
+            file_type=analysis.file_type,
+            sheet_name=analysis.sheet_name,
+            object_key=object_key,
+            row_count=analysis.row_count,
+            column_count=analysis.column_count,
+            columns=columns,
+            target_options=analysis.target_options,
+            preview=analysis.preview,
+        )
+
+    def _build_object_key(self, user_id: int, filename: str, file_type: str) -> str:
+        extension = Path(filename).suffix.lower() or f".{file_type}"
+        return f"datasets/{user_id}/{uuid4().hex}{extension}"
+
+    def _content_type_for(self, file_type: str) -> str:
+        if file_type == "csv":
+            return "text/csv"
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

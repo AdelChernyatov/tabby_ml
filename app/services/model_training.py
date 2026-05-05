@@ -1,0 +1,152 @@
+from typing import Any
+
+import pandas as pd
+from catboost import CatBoostClassifier, CatBoostRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    f1_score,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_score,
+    r2_score,
+    recall_score,
+)
+from sklearn.model_selection import train_test_split
+from sqlalchemy.orm import Session
+
+from app.models.dataset import Dataset
+from app.models.training_job import TrainingJob
+from app.services.datasets import DatasetAnalyzer
+from app.services.storage import ObjectStorageService
+
+
+class ModelTrainingError(ValueError):
+    """Raised when a model cannot be trained from a persisted dataset."""
+
+
+class ModelTrainingRunner:
+    def __init__(
+        self,
+        db: Session,
+        storage: ObjectStorageService | None = None,
+        analyzer: DatasetAnalyzer | None = None,
+    ) -> None:
+        self.db = db
+        self.storage = storage or ObjectStorageService()
+        self.analyzer = analyzer or DatasetAnalyzer()
+
+    def train(self, job: TrainingJob, dataset: Dataset) -> dict[str, Any]:
+        content = self.storage.get_bytes(dataset.object_key)
+        _file_type, dataframe, _sheet_name = self.analyzer.load_dataframe(
+            dataset.filename,
+            content,
+        )
+        dataframe = self._validate_dataframe(dataframe, job)
+
+        features = dataframe.drop(columns=[job.target_column])
+        target = dataframe[job.target_column]
+        train_features, test_features, train_target, test_target = train_test_split(
+            features,
+            target,
+            test_size=job.test_size,
+            random_state=job.random_state,
+        )
+
+        model = self._build_model(job.model_type, job.task_type, job.random_state)
+        model.fit(train_features, train_target)
+        predictions = model.predict(test_features)
+
+        if job.task_type == "regression":
+            return self._regression_metrics(test_target, predictions)
+        return self._classification_metrics(test_target, predictions)
+
+    def _validate_dataframe(
+        self,
+        dataframe: pd.DataFrame,
+        job: TrainingJob,
+    ) -> pd.DataFrame:
+        if job.target_column not in dataframe.columns:
+            raise ModelTrainingError("Target column does not exist in dataset")
+
+        if dataframe.shape[0] < 2:
+            raise ModelTrainingError("Dataset must contain at least two rows")
+
+        features = dataframe.drop(columns=[job.target_column])
+        if features.shape[1] == 0:
+            raise ModelTrainingError("Dataset must contain at least one feature column")
+
+        non_numeric_features = [
+            str(column)
+            for column in features.columns
+            if not pd.api.types.is_numeric_dtype(features[column])
+        ]
+        if non_numeric_features:
+            raise ModelTrainingError(
+                "Only numeric feature columns are supported: "
+                + ", ".join(non_numeric_features)
+            )
+
+        if features.isna().any().any():
+            raise ModelTrainingError("Feature columns cannot contain missing values")
+
+        target = dataframe[job.target_column]
+        if target.isna().any():
+            raise ModelTrainingError("Target column cannot contain missing values")
+
+        if job.task_type == "regression" and not pd.api.types.is_numeric_dtype(target):
+            raise ModelTrainingError("Regression target column must be numeric")
+
+        if job.task_type == "classification" and int(target.nunique()) < 2:
+            raise ModelTrainingError(
+                "Classification target column must contain at least two classes"
+            )
+
+        return dataframe
+
+    def _build_model(self, model_type: str, task_type: str, random_state: int):
+        if task_type == "regression" and model_type == "linreg":
+            return LinearRegression()
+        if task_type == "classification" and model_type == "logreg":
+            return LogisticRegression(max_iter=1000)
+        if task_type == "regression" and model_type == "randomforest":
+            return RandomForestRegressor(n_estimators=100, random_state=random_state)
+        if task_type == "classification" and model_type == "randomforest":
+            return RandomForestClassifier(n_estimators=100, random_state=random_state)
+        if task_type == "regression" and model_type == "catboost":
+            return CatBoostRegressor(
+                iterations=50,
+                random_seed=random_state,
+                verbose=False,
+                allow_writing_files=False,
+            )
+        if task_type == "classification" and model_type == "catboost":
+            return CatBoostClassifier(
+                iterations=50,
+                random_seed=random_state,
+                verbose=False,
+                allow_writing_files=False,
+            )
+        raise ModelTrainingError(f"Unsupported training model: {task_type}/{model_type}")
+
+    def _regression_metrics(self, actual, predicted) -> dict[str, float]:
+        return {
+            "mae": float(mean_absolute_error(actual, predicted)),
+            "rmse": float(mean_squared_error(actual, predicted) ** 0.5),
+            "r2": float(r2_score(actual, predicted)),
+        }
+
+    def _classification_metrics(self, actual, predicted) -> dict[str, float]:
+        return {
+            "accuracy": float(accuracy_score(actual, predicted)),
+            "precision_macro": float(
+                precision_score(actual, predicted, average="macro", zero_division=0)
+            ),
+            "recall_macro": float(
+                recall_score(actual, predicted, average="macro", zero_division=0)
+            ),
+            "f1_macro": float(
+                f1_score(actual, predicted, average="macro", zero_division=0)
+            ),
+        }
