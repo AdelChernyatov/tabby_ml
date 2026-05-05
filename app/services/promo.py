@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -9,6 +10,8 @@ from app.models.promo import PromoCode
 from app.models.wallet import Wallet
 from app.repositories.promos import PromoRepository
 from app.services.billing import BillingService, RelatedEntity
+
+logger = logging.getLogger(__name__)
 
 
 class PromoError(ValueError):
@@ -80,7 +83,17 @@ class PromoService:
             wallet = billing.get_or_create_wallet(user_id, commit=False)
             return PromoRedeemResult(promo=promo, wallet=wallet, ledger_entry=entry)
 
-        return self._run(operation)
+        result = self._run(operation)
+        logger.info(
+            "promo redeemed",
+            extra={
+                "user_id": user_id,
+                "promo_code_id": result.promo.id,
+                "promo_code": result.promo.code,
+                "credits": result.promo.credits,
+            },
+        )
+        return result
 
     def upsert_promo(
         self,
@@ -101,7 +114,18 @@ class PromoService:
                 expires_at=expires_at,
             )
 
-        return self._run(operation)
+        promo = self._run(operation)
+        logger.info(
+            "promo upserted",
+            extra={
+                "promo_code_id": promo.id,
+                "promo_code": promo.code,
+                "credits": promo.credits,
+                "is_active": promo.is_active,
+                "expires_at": promo.expires_at,
+            },
+        )
+        return promo
 
     def sync_seed_promos(self, seed_value: str) -> None:
         for seed in self.parse_seed_promos(seed_value):

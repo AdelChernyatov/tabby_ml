@@ -2,8 +2,12 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    app_env: str = "local"
+    app_role: str = "app"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+    log_level: str = "INFO"
+    log_format: str = "json"
 
     postgres_host: str = "postgres"
     postgres_port: int = 5432

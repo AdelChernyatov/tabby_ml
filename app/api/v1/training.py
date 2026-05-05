@@ -1,3 +1,5 @@
+import logging
+
 from celery.result import AsyncResult
 from fastapi import APIRouter
 
@@ -10,17 +12,34 @@ from app.workers.celery_app import celery_app
 from app.workers.tasks import fake_train, ping
 
 router = APIRouter(prefix="/training", tags=["training"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/test-task", response_model=TaskEnqueueResponse)
 def enqueue_test_task() -> TaskEnqueueResponse:
     task = ping.delay()
+    logger.info(
+        "celery task queued",
+        extra={
+            "task_id": task.id,
+            "task_name": "worker.ping",
+        },
+    )
     return TaskEnqueueResponse(task_id=task.id)
 
 
 @router.post("/fake", response_model=TaskEnqueueResponse)
 def enqueue_fake_training(payload: FakeTrainingRequest) -> TaskEnqueueResponse:
     task = fake_train.delay(payload.dataset_id, payload.target_column)
+    logger.info(
+        "celery task queued",
+        extra={
+            "task_id": task.id,
+            "task_name": "training.fake_train",
+            "dataset_id": payload.dataset_id,
+            "target_column": payload.target_column,
+        },
+    )
     return TaskEnqueueResponse(task_id=task.id)
 
 

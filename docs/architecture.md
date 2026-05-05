@@ -68,6 +68,13 @@ development. Alembic migrations are still planned. The API now connects to
 Redis through Celery to enqueue background tasks. It does not yet connect to
 MinIO, real training code, paid billing providers, or OpenAI APIs.
 
+The API configures application logging at startup and writes JSON lines to
+standard output. A FastAPI middleware assigns or propagates `X-Request-ID`, adds
+the request id to response headers, and records one structured HTTP event per
+request with method, path, status, duration, and client host. Uvicorn access
+logs are disabled in the Compose launcher to avoid duplicate non-application
+request logs.
+
 ### Worker Service
 
 Paths:
@@ -87,6 +94,10 @@ broker and result backend. Implemented tasks are:
 Real training orchestration, paid billing provider integration, artifact
 handling, and OpenAI Harness integration are not implemented yet.
 
+The worker shares the same JSON stdout logging configuration. Celery task
+lifecycle signals emit structured events for worker readiness, task start, task
+finish, task failure, and worker shutdown.
+
 ### Settings
 
 Path: `app/config.py`
@@ -99,6 +110,8 @@ Celery broker and result backend URLs are derived from Redis unless
 `CELERY_BROKER_URL` or `CELERY_RESULT_BACKEND` is provided directly.
 Billing settings cover the signup bonus amount, whether local test topups are
 enabled, and startup promo code seeding through `PROMO_SEED_CODES`.
+Logging settings cover the environment label, service role, log level, and
+JSON-vs-plain formatting.
 
 ### Infrastructure
 
@@ -114,6 +127,12 @@ The local stack contains:
 - `minio-init` - creates the configured bucket.
 
 Volumes persist PostgreSQL, Redis, and MinIO data across restarts.
+
+Application logs are intentionally stored by the container runtime for the MVP.
+The repository does not write application log files. A later staging or
+production deployment can ship the same JSON lines from container logs to Loki,
+OpenSearch, or another centralized log backend without changing application
+logging calls.
 
 ## Planned Product Boundaries
 

@@ -1,9 +1,13 @@
+import logging
+
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.repositories.users import UserRepository
 from app.services.billing import BillingService, RelatedEntity
+
+logger = logging.getLogger(__name__)
 
 
 class AuthService:
@@ -31,11 +35,14 @@ class AuthService:
             )
             user_id = user.id
 
+        logger.info("user registered", extra={"user_id": user_id})
         return create_access_token(subject=str(user_id))
 
     def login(self, *, email: str, password: str) -> str | None:
         user = self.users.get_by_email(email)
         if not user or not verify_password(password, user.password_hash):
+            logger.info("user login failed")
             return None
 
+        logger.info("user login succeeded", extra={"user_id": user.id})
         return create_access_token(subject=str(user.id))

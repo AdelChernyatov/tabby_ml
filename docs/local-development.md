@@ -19,6 +19,12 @@ cp .env.example .env
 
 Important settings:
 
+- `APP_ENV` - environment label included in application logs.
+- `APP_ROLE` - default service label for local direct runs; Docker Compose
+  overrides it per service.
+- `LOG_LEVEL` - application log level, for example `INFO` or `DEBUG`.
+- `LOG_FORMAT` - application log format. Defaults to `json`; set `plain` only
+  for local debugging.
 - `API_HOST`, `API_PORT` - API bind host and port.
 - `POSTGRES_*` - database service configuration.
 - `DATABASE_URL` - optional complete SQLAlchemy database URL override.
@@ -52,6 +58,24 @@ Expected services:
 - API health endpoint at `http://localhost:8000/health`.
 - Celery worker consuming from Redis.
 - MinIO console on `http://localhost:9001` by default.
+
+## Logs
+
+Application logs are written to `stdout` as JSON lines for the MVP. Docker
+Compose stores them as container logs; the application does not write `.log`
+files or manage log rotation.
+
+Useful commands:
+
+```sh
+docker compose logs -f api
+docker compose logs -f worker
+```
+
+Each application log event includes a timestamp, level, service, environment,
+logger name, message, and contextual fields such as `request_id`, HTTP status,
+duration, user id, task id, or ledger entry id when available. Request bodies,
+passwords, bearer tokens, and service credentials must not be logged.
 
 ## Quick Local Checks
 

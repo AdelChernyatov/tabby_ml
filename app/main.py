@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,21 +12,31 @@ from app.api.v1 import (
     training_router,
     wallet_router,
 )
+from app.api.middleware import add_request_logging_middleware
 from app.core.config import settings
+from app.core.logging import configure_logging
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.services.promo import PromoService
 
+configure_logging("api")
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    logger.info("api startup")
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         PromoService(db).sync_seed_promos(settings.promo_seed_codes)
-    yield
+    try:
+        yield
+    finally:
+        logger.info("api shutdown")
 
 
 app = FastAPI(title="Tabby ML API", lifespan=lifespan)
+add_request_logging_middleware(app)
 app.include_router(auth_router)
 app.include_router(wallet_router)
 app.include_router(promo_router)

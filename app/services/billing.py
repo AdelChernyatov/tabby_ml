@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
@@ -10,6 +11,7 @@ from app.repositories.ledger import LedgerRepository
 from app.repositories.wallets import WalletRepository
 
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,7 @@ class BillingService:
         *,
         commit: bool = True,
     ) -> LedgerEntry:
-        return self._apply(
+        entry = self._apply(
             user_id=user_id,
             amount=amount,
             direction="credit",
@@ -58,6 +60,8 @@ class BillingService:
             related_entity=related_entity,
             commit=commit,
         )
+        self._log_entry("wallet credited", entry)
+        return entry
 
     def charge(
         self,
@@ -68,7 +72,7 @@ class BillingService:
         *,
         commit: bool = True,
     ) -> LedgerEntry:
-        return self._apply(
+        entry = self._apply(
             user_id=user_id,
             amount=amount,
             direction="debit",
@@ -76,6 +80,8 @@ class BillingService:
             related_entity=related_entity,
             commit=commit,
         )
+        self._log_entry("wallet charged", entry)
+        return entry
 
     def check_balance(self, user_id: int, amount: int) -> bool:
         self._validate_amount(amount)
@@ -112,6 +118,17 @@ class BillingService:
                 wallet = self.wallets.create(user_id=user_id)
 
             if direction == "debit" and wallet.balance < amount:
+                logger.warning(
+                    "wallet charge rejected",
+                    extra={
+                        "user_id": user_id,
+                        "amount": amount,
+                        "operation_type": operation_type,
+                        "related_entity_type": related_entity.entity_type,
+                        "related_entity_id": related_entity.entity_id,
+                        "balance": wallet.balance,
+                    },
+                )
                 raise InsufficientBalanceError("Insufficient wallet balance")
 
             if direction == "credit":
@@ -153,3 +170,20 @@ class BillingService:
     def _validate_amount(amount: int) -> None:
         if amount <= 0:
             raise BillingError("Amount must be positive")
+
+    @staticmethod
+    def _log_entry(message: str, entry: LedgerEntry) -> None:
+        logger.info(
+            message,
+            extra={
+                "user_id": entry.user_id,
+                "ledger_entry_id": entry.id,
+                "wallet_id": entry.wallet_id,
+                "amount": entry.amount,
+                "direction": entry.direction,
+                "operation_type": entry.operation_type,
+                "related_entity_type": entry.related_entity_type,
+                "related_entity_id": entry.related_entity_id,
+                "balance_after": entry.balance_after,
+            },
+        )
