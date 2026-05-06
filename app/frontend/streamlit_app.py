@@ -12,6 +12,7 @@ from app.frontend.api_client import (
     UploadedDatasetFile,
     api_base_url_from_env,
 )
+from app.services.billing import calculate_training_price
 
 
 TASK_LABELS = {
@@ -53,7 +54,7 @@ def main() -> None:
     st.caption(f"Streamlit MVP frontend. API: {api_base_url}")
 
     with st.sidebar:
-        _render_sidebar(client)
+        _render_sidebar()
 
     if not st.session_state.token:
         _render_auth(client)
@@ -73,7 +74,7 @@ def _init_state() -> None:
         st.session_state.setdefault(key, value)
 
 
-def _render_sidebar(client: TabbyApiClient) -> None:
+def _render_sidebar() -> None:
     st.header("Сессия")
     if st.session_state.token:
         user = st.session_state.user
@@ -87,21 +88,6 @@ def _render_sidebar(client: TabbyApiClient) -> None:
             st.rerun()
     else:
         st.write("Не авторизован")
-
-    st.divider()
-    _render_health(client)
-
-
-def _render_health(client: TabbyApiClient) -> None:
-    st.subheader("Health")
-    try:
-        health = client.health()
-    except TabbyApiError as exc:
-        st.error(str(exc))
-        return
-
-    st.success(health.get("status", "ok"))
-    st.json(health, expanded=False)
 
 
 def _render_auth(client: TabbyApiClient) -> None:
@@ -243,6 +229,13 @@ def _render_training(client: TabbyApiClient) -> None:
         options=list(MODEL_OPTIONS[task_type]),
         format_func=lambda key: MODEL_OPTIONS[task_type][key],
     )
+    training_price = calculate_training_price(
+        task_type=task_type,
+        model_type=model_type,
+        row_count=int(dataset["row_count"]),
+        column_count=int(dataset["column_count"]),
+    )
+    st.metric("Стоимость", _credits_label(training_price))
 
     if st.button("Запустить обучение", use_container_width=True):
         try:
@@ -340,6 +333,16 @@ def _render_billing(client: TabbyApiClient) -> None:
         st.dataframe(pd.DataFrame(ledger), use_container_width=True)
     else:
         st.info("Операций пока нет.")
+
+
+def _credits_label(amount: int) -> str:
+    if amount % 10 == 1 and amount % 100 != 11:
+        suffix = "кредит"
+    elif amount % 10 in {2, 3, 4} and amount % 100 not in {12, 13, 14}:
+        suffix = "кредита"
+    else:
+        suffix = "кредитов"
+    return f"{amount} {suffix}"
 
 
 if __name__ == "__main__":

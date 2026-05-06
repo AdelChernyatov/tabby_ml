@@ -18,6 +18,7 @@ class TrainingJobRepository:
         target_column: str,
         test_size: float,
         random_state: int,
+        commit: bool = True,
     ) -> TrainingJob:
         job = TrainingJob(
             user_id=user_id,
@@ -30,8 +31,11 @@ class TrainingJobRepository:
             status="queued",
         )
         self.db.add(job)
-        self.db.commit()
-        self.db.refresh(job)
+        if commit:
+            self.db.commit()
+            self.db.refresh(job)
+        else:
+            self.db.flush()
         return job
 
     def get_by_id(self, job_id: int) -> TrainingJob | None:

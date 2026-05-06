@@ -17,6 +17,7 @@ from app.services.billing import (
     BillingService,
     InsufficientBalanceError,
     RelatedEntity,
+    calculate_training_price,
 )
 
 
@@ -111,6 +112,55 @@ class BillingTestCase(unittest.TestCase):
 
         self.assertEqual(wallet.balance, settings.signup_bonus_credits - 200)
         self.assertEqual(len(debit_entries), 1)
+
+    def test_training_price_scales_by_model_rows_and_columns(self) -> None:
+        self.assertEqual(
+            calculate_training_price(
+                task_type="classification",
+                model_type="logreg",
+                row_count=100,
+                column_count=10,
+            ),
+            10,
+        )
+        self.assertEqual(
+            calculate_training_price(
+                task_type="regression",
+                model_type="linreg",
+                row_count=100,
+                column_count=10,
+            ),
+            10,
+        )
+        self.assertEqual(
+            calculate_training_price(
+                task_type="classification",
+                model_type="randomforest",
+                row_count=100,
+                column_count=20,
+            ),
+            60,
+        )
+        self.assertEqual(
+            calculate_training_price(
+                task_type="regression",
+                model_type="catboost",
+                row_count=50,
+                column_count=5,
+            ),
+            15,
+        )
+
+    def test_training_price_has_minimum_one_credit(self) -> None:
+        self.assertEqual(
+            calculate_training_price(
+                task_type="classification",
+                model_type="logreg",
+                row_count=1,
+                column_count=1,
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

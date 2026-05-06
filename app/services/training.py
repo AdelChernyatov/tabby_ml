@@ -5,6 +5,11 @@ from sqlalchemy.orm import Session
 from app.models.training_job import TrainingJob
 from app.repositories.datasets import DatasetRepository
 from app.repositories.training_jobs import TrainingJobRepository
+from app.services.billing import (
+    BillingService,
+    RelatedEntity,
+    calculate_training_price,
+)
 
 
 class TrainingRequestError(ValueError):
@@ -50,6 +55,11 @@ class TrainingService:
         task_type: str,
         model_type: str,
     ) -> TrainingJob:
+        if (task_type, model_type) not in TRAINING_MODEL_SPECS:
+            raise TrainingRequestError(
+                f"Unsupported training model: {task_type}/{model_type}"
+            )
+
         dataset = self.datasets.get_owned(dataset_id, user_id)
         if dataset is None:
             raise TrainingRequestError("Dataset not found")
@@ -57,15 +67,36 @@ class TrainingService:
         if target_column not in dataset.target_options:
             raise TrainingRequestError("Target column does not exist in dataset")
 
-        job = self.jobs.create(
-            user_id=user_id,
-            dataset_id=dataset_id,
+        training_price = calculate_training_price(
             task_type=task_type,
             model_type=model_type,
-            target_column=target_column,
-            test_size=test_size,
-            random_state=random_state,
+            row_count=dataset.row_count,
+            column_count=dataset.column_count,
         )
+
+        try:
+            job = self.jobs.create(
+                user_id=user_id,
+                dataset_id=dataset_id,
+                task_type=task_type,
+                model_type=model_type,
+                target_column=target_column,
+                test_size=test_size,
+                random_state=random_state,
+                commit=False,
+            )
+            BillingService(self.db).charge(
+                user_id,
+                training_price,
+                "training_charge",
+                RelatedEntity(entity_type="training_job", entity_id=str(job.id)),
+                commit=False,
+            )
+            self.db.commit()
+            self.db.refresh(job)
+        except Exception:
+            self.db.rollback()
+            raise
 
         from app.workers.tasks import train_model
 

@@ -17,6 +17,7 @@ from app.schemas.training import (
     TrainingJobResponse,
     TrainingRequest,
 )
+from app.services.billing import InsufficientBalanceError
 from app.services.training import TrainingRequestError, TrainingService
 from app.workers.celery_app import celery_app
 from app.workers.tasks import fake_train, ping
@@ -197,6 +198,11 @@ def _enqueue_training(
             task_type=task_type,
             model_type=model_type,
         )
+    except InsufficientBalanceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=str(exc),
+        ) from exc
     except TrainingRequestError as exc:
         detail = str(exc)
         status_code = (

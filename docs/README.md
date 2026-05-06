@@ -19,6 +19,7 @@ Implemented today:
 - Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
 - Wallet and ledger-backed credit accounting with signup bonuses and local
   test-mode topups.
+- Training credit charges with model, row-count, and column-count based pricing.
 - Promo code redemption with one redemption per user and `promo_bonus` ledger
   entries.
 - Dataset upload endpoints for `.csv` and `.xlsx` files, including persisted
@@ -36,7 +37,6 @@ Not implemented yet:
 - model registry or model artifact storage;
 - prediction endpoints;
 - automated best-model selection;
-- billing charges for model training;
 - OpenAI SDK, Agents SDK, or Evals API integration.
 
 ## Document Map

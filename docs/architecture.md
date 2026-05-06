@@ -23,11 +23,11 @@ supports:
 - registration and login through `/auth/register` and `/auth/login`;
 - in-memory session token storage through Streamlit session state;
 - current user lookup through `/auth/me`;
-- API health display through `/health`;
 - authenticated `.csv` and `.xlsx` dataset upload through `/datasets`;
 - dataset schema, target options, and preview display;
 - one selected training job at a time through the implemented model-specific
-  `/training/...` endpoints;
+  `/training/...` endpoints, with the selected model's credit cost displayed
+  before enqueue;
 - persisted training job polling through `/training/jobs/{job_id}`;
 - metric and error display from the training job response;
 - wallet, ledger, promo redemption, and local test topup flows.
@@ -93,6 +93,9 @@ The API service uses FastAPI. It currently exposes:
 - `GET /training/tasks/{task_id}` - returns Celery task status and, when
   complete, the task result or error.
 
+Model-specific training endpoints charge credits before queueing the Celery
+task.
+
 The auth code is split into small backend layers:
 
 - `app/models/user.py` - SQLAlchemy `User` model.
@@ -107,7 +110,15 @@ Billing uses the same SQLAlchemy session boundary:
 - `app/models/wallet.py` - one integer-credit wallet per user.
 - `app/models/ledger_entry.py` - credit/debit history with an idempotency
   constraint on user, operation type, and related entity.
-- `app/services/billing.py` - `credit`, `charge`, and `check_balance` logic.
+- `app/services/billing.py` - `credit`, `charge`, `check_balance`, and training
+  price calculation logic.
+
+Training billing charges are recorded as `training_charge` debit ledger entries
+related to the created `training_job`. Linear Regression and Logistic
+Regression cost 10 credits for a 100-row, 10-column dataset, Random Forest
+costs 30, and CatBoost costs 60. The API scales that base price with
+`ceil(base_price * row_count / 100 * column_count / 10)` and enforces a minimum
+1-credit charge.
 
 Promo codes are stored and redeemed through the billing boundary:
 
@@ -221,10 +232,10 @@ The intended end-to-end flow is:
 1. User uploads a dataset; the API stores the file in MinIO and metadata in
    PostgreSQL.
 2. User selects a target column and one of the supported training endpoints.
-3. API validates ownership and records a queued training job.
+3. API validates ownership, charges the user's wallet, and records a queued
+   training job.
 4. Worker consumes the job, loads the dataset from MinIO, trains the selected
    model, and writes metrics/status to PostgreSQL.
-5. Future billing logic accounts for consumed credits.
-6. Future API endpoints expose model artifacts and predictions.
-7. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
+5. Future API endpoints expose model artifacts and predictions.
+6. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
    around these product flows once the contracts are implemented.

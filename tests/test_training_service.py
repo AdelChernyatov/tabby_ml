@@ -9,12 +9,15 @@ from sqlalchemy.orm import sessionmaker
 from app import models  # noqa: F401
 from app.api.deps import get_current_user
 from app.api.v1 import training as training_routes
+from app.core.config import settings
 from app.db.base import Base
+from app.models.training_job import TrainingJob
 from app.models.user import User
 from app.repositories.datasets import DatasetRepository
 from app.repositories.training_jobs import TrainingJobRepository
 from app.schemas.training import TrainingRequest
 from app.services.auth import AuthService
+from app.services.billing import BillingService, InsufficientBalanceError
 from app.services.datasets import DatasetPersistenceService
 from app.services.model_training import ModelTrainingError, ModelTrainingRunner
 from app.services.storage import ObjectStorageService
@@ -123,6 +126,17 @@ class TrainingServiceTestCase(unittest.TestCase):
         self.assertEqual(job.task_type, "classification")
         self.assertEqual(job.model_type, "logreg")
 
+        wallet = BillingService(self.db).get_or_create_wallet(self.user.id)
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        training_charges = [
+            entry for entry in ledger if entry.operation_type == "training_charge"
+        ]
+
+        self.assertEqual(wallet.balance, settings.signup_bonus_credits - 1)
+        self.assertEqual(len(training_charges), 1)
+        self.assertEqual(training_charges[0].amount, 1)
+        self.assertEqual(training_charges[0].related_entity_id, str(job.id))
+
     def test_training_service_rejects_dataset_owned_by_another_user(self) -> None:
         dataset = self._create_dataset()
         self.db.commit()
@@ -139,6 +153,38 @@ class TrainingServiceTestCase(unittest.TestCase):
                 task_type="classification",
                 model_type="logreg",
             )
+
+    @patch("app.workers.tasks.train_model.delay")
+    def test_training_service_rejects_insufficient_balance_without_job(
+        self,
+        delay,
+    ) -> None:
+        dataset = DatasetRepository(self.db).create(
+            user_id=self.user.id,
+            filename="large.csv",
+            file_type="csv",
+            sheet_name=None,
+            object_key="datasets/large.csv",
+            row_count=2000,
+            column_count=10,
+            columns=[],
+            target_options=["target"],
+            preview=[],
+        )
+
+        with self.assertRaises(InsufficientBalanceError):
+            TrainingService(self.db).enqueue_training_job(
+                user_id=self.user.id,
+                dataset_id=dataset.id,
+                target_column="target",
+                test_size=0.2,
+                random_state=42,
+                task_type="classification",
+                model_type="catboost",
+            )
+
+        self.assertEqual(self.db.query(TrainingJob).count(), 0)
+        delay.assert_not_called()
 
     def test_all_model_specific_routes_require_auth_dependency(self) -> None:
         expected_paths = {

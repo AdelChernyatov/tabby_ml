@@ -1,4 +1,5 @@
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
@@ -26,6 +27,36 @@ class BillingError(ValueError):
 
 class InsufficientBalanceError(BillingError):
     pass
+
+
+TRAINING_BASE_PRICES = {
+    ("regression", "linreg"): 10,
+    ("regression", "randomforest"): 30,
+    ("regression", "catboost"): 60,
+    ("classification", "logreg"): 10,
+    ("classification", "randomforest"): 30,
+    ("classification", "catboost"): 60,
+}
+
+
+def calculate_training_price(
+    *,
+    task_type: str,
+    model_type: str,
+    row_count: int,
+    column_count: int,
+) -> int:
+    try:
+        base_price = TRAINING_BASE_PRICES[(task_type, model_type)]
+    except KeyError as exc:
+        raise BillingError(
+            f"Unsupported training model: {task_type}/{model_type}"
+        ) from exc
+
+    billable_rows = max(row_count, 1)
+    billable_columns = max(column_count, 1)
+    price = base_price * (billable_rows / 100) * (billable_columns / 10)
+    return max(math.ceil(price), 1)
 
 
 class BillingService:

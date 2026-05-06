@@ -226,8 +226,17 @@ Available model endpoints are:
 Training jobs run in Celery. Numeric feature columns pass through unchanged, and
 non-numeric feature columns are TF-IDF encoded before model training. Regression
 jobs return `mae`, `rmse`, and `r2`; classification jobs return `accuracy`,
-`precision_macro`, `recall_macro`, and `f1_macro`. V1 does not charge credits,
-store model artifacts, or expose prediction endpoints.
+`precision_macro`, `recall_macro`, and `f1_macro`.
+
+Training enqueue charges credits before the Celery task is queued. Linear
+models cost 10 credits, Random Forest costs 30 credits, and CatBoost costs 60
+credits for a 100-row, 10-column dataset. The formula is
+`ceil(base_price * row_count / 100 * column_count / 10)` with a minimum charge
+of 1 credit. Classification and regression variants use the same model-family
+prices. If the wallet balance is too low, the API returns `402 Payment
+Required` and no training job is created.
+
+V1 does not store model artifacts or expose prediction endpoints.
 
 The worker is designed for the Docker Compose network because Celery connects
 to `redis` by default. For non-Docker local runs, set `REDIS_HOST=127.0.0.1` or
