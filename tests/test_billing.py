@@ -17,6 +17,7 @@ from app.services.billing import (
     BillingService,
     InsufficientBalanceError,
     RelatedEntity,
+    calculate_feasibility_probe_price,
     calculate_training_price,
 )
 
@@ -161,6 +162,9 @@ class BillingTestCase(unittest.TestCase):
             ),
             1,
         )
+
+    def test_feasibility_probe_price_is_minimal_credit(self) -> None:
+        self.assertEqual(calculate_feasibility_probe_price(), 1)
 
 
 if __name__ == "__main__":

@@ -17,11 +17,57 @@ from app.repositories.datasets import DatasetRepository
 from app.repositories.training_jobs import TrainingJobRepository
 from app.schemas.training import TrainingRequest
 from app.services.auth import AuthService
-from app.services.billing import BillingService, InsufficientBalanceError
+from app.services.billing import (
+    BillingService,
+    InsufficientBalanceError,
+    calculate_feasibility_probe_price,
+    calculate_training_price,
+)
 from app.services.datasets import DatasetPersistenceService
 from app.services.model_training import ModelTrainingError, ModelTrainingRunner
 from app.services.storage import ObjectStorageService
 from app.services.training import TrainingService
+
+
+def learnable_classification_csv(row_count: int = 80) -> bytes:
+    rows = ["feature_a,feature_b,target"]
+    split = row_count // 2
+    for index in range(1, row_count + 1):
+        target = "yes" if index > split else "no"
+        rows.append(f"{index},{index * 10},{target}")
+    return ("\n".join(rows) + "\n").encode()
+
+
+def unlearnable_classification_csv(row_count: int = 80) -> bytes:
+    rows = ["feature_a,feature_b,target"]
+    for index in range(1, row_count + 1):
+        target = "yes" if index % 2 else "no"
+        rows.append(f"1,1,{target}")
+    return ("\n".join(rows) + "\n").encode()
+
+
+def multiclass_classification_csv(class_count: int = 30, rows_per_class: int = 10) -> bytes:
+    rows = ["feature_a,feature_b,target"]
+    for class_index in range(class_count):
+        for row_index in range(rows_per_class):
+            feature = class_index * 100 + row_index
+            rows.append(f"{feature},{feature * 2},class_{class_index}")
+    return ("\n".join(rows) + "\n").encode()
+
+
+def numeric_high_cardinality_target_csv(row_count: int = 80) -> bytes:
+    rows = ["feature_a,feature_b,target"]
+    for index in range(1, row_count + 1):
+        rows.append(f"{index},{index * 2},{index * 10}")
+    return ("\n".join(rows) + "\n").encode()
+
+
+def almost_unique_classification_target_csv(row_count: int = 80) -> bytes:
+    rows = ["feature_a,feature_b,target"]
+    for index in range(1, row_count + 1):
+        target = f"label_{index}" if index <= 70 else "shared_label"
+        rows.append(f"{index},{index * 2},{target}")
+    return ("\n".join(rows) + "\n").encode()
 
 
 class FakeStorage:
@@ -93,8 +139,7 @@ class TrainingServiceTestCase(unittest.TestCase):
         ).create_dataset(
             self.user.id,
             "training.csv",
-            content
-            or b"feature_a,feature_b,target\n1,10,0\n2,20,1\n3,30,0\n4,40,1\n",
+            content or learnable_classification_csv(),
         )
 
     def test_dataset_persistence_stores_metadata_and_object(self) -> None:
@@ -102,7 +147,7 @@ class TrainingServiceTestCase(unittest.TestCase):
 
         self.assertEqual(dataset.user_id, self.user.id)
         self.assertEqual(dataset.file_type, "csv")
-        self.assertEqual(dataset.row_count, 4)
+        self.assertEqual(dataset.row_count, 80)
         self.assertEqual(dataset.target_options, ["feature_a", "feature_b", "target"])
         self.assertIn(dataset.object_key, self.storage.objects)
 
@@ -110,7 +155,7 @@ class TrainingServiceTestCase(unittest.TestCase):
     def test_training_service_creates_job_and_sets_task_id(self, _delay) -> None:
         dataset = self._create_dataset()
 
-        job = TrainingService(self.db).enqueue_training_job(
+        job = TrainingService(self.db, storage=self.storage).enqueue_training_job(
             user_id=self.user.id,
             dataset_id=dataset.id,
             target_column="target",
@@ -132,10 +177,172 @@ class TrainingServiceTestCase(unittest.TestCase):
             entry for entry in ledger if entry.operation_type == "training_charge"
         ]
 
-        self.assertEqual(wallet.balance, settings.signup_bonus_credits - 1)
+        expected_training_price = calculate_training_price(
+            task_type="classification",
+            model_type="logreg",
+            row_count=dataset.row_count,
+            column_count=dataset.column_count,
+        )
+        feasibility_charges = [
+            entry
+            for entry in ledger
+            if entry.operation_type == "feasibility_probe_charge"
+        ]
+
+        self.assertEqual(
+            wallet.balance,
+            settings.signup_bonus_credits
+            - expected_training_price
+            - calculate_feasibility_probe_price(),
+        )
+        self.assertEqual(len(feasibility_charges), 1)
+        self.assertEqual(
+            feasibility_charges[0].amount,
+            calculate_feasibility_probe_price(),
+        )
         self.assertEqual(len(training_charges), 1)
-        self.assertEqual(training_charges[0].amount, 1)
+        self.assertEqual(training_charges[0].amount, expected_training_price)
         self.assertEqual(training_charges[0].related_entity_id, str(job.id))
+
+    def test_feasibility_probe_charges_minimum_and_returns_report(self) -> None:
+        dataset = self._create_dataset()
+
+        report = TrainingService(self.db, storage=self.storage).run_feasibility_probe(
+            user_id=self.user.id,
+            dataset_id=dataset.id,
+            target_column="target",
+            task_type="classification",
+            model_types=["logreg"],
+            random_state=42,
+        )
+
+        self.assertTrue(report.feasible)
+        self.assertEqual(report.small_sample_size, 20)
+        self.assertEqual(report.large_sample_size, 50)
+        self.assertEqual(report.models[0].model_type, "logreg")
+
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        feasibility_charges = [
+            entry
+            for entry in ledger
+            if entry.operation_type == "feasibility_probe_charge"
+        ]
+        self.assertEqual(len(feasibility_charges), 1)
+        self.assertEqual(
+            feasibility_charges[0].amount,
+            calculate_feasibility_probe_price(),
+        )
+
+    def test_feasibility_probe_uses_adaptive_sample_sizes_for_multiclass(
+        self,
+    ) -> None:
+        dataset = self._create_dataset(multiclass_classification_csv())
+
+        report = TrainingService(self.db, storage=self.storage).run_feasibility_probe(
+            user_id=self.user.id,
+            dataset_id=dataset.id,
+            target_column="target",
+            task_type="classification",
+            model_types=["randomforest"],
+            random_state=42,
+        )
+
+        self.assertEqual(report.small_sample_size, 60)
+        self.assertEqual(report.large_sample_size, 150)
+        self.assertEqual(report.models[0].model_type, "randomforest")
+
+    def test_feasibility_probe_recommends_regression_for_numeric_high_cardinality_target(
+        self,
+    ) -> None:
+        dataset = self._create_dataset(numeric_high_cardinality_target_csv())
+
+        with self.assertRaises(ValueError) as raised:
+            TrainingService(self.db, storage=self.storage).run_feasibility_probe(
+                user_id=self.user.id,
+                dataset_id=dataset.id,
+                target_column="target",
+                task_type="classification",
+                model_types=["logreg"],
+                random_state=42,
+            )
+
+        self.assertIn("Choose regression", str(raised.exception))
+
+    def test_feasibility_probe_rejects_almost_unique_classification_target(
+        self,
+    ) -> None:
+        dataset = self._create_dataset(almost_unique_classification_target_csv())
+
+        with self.assertRaises(ValueError) as raised:
+            TrainingService(self.db, storage=self.storage).run_feasibility_probe(
+                user_id=self.user.id,
+                dataset_id=dataset.id,
+                target_column="target",
+                task_type="classification",
+                model_types=["logreg"],
+                random_state=42,
+            )
+
+        self.assertIn("almost unique", str(raised.exception))
+
+    def test_feasibility_probe_reports_not_enough_rows_for_many_classes(
+        self,
+    ) -> None:
+        dataset = self._create_dataset(
+            multiclass_classification_csv(class_count=30, rows_per_class=6)
+        )
+
+        with self.assertRaises(ValueError) as raised:
+            TrainingService(self.db, storage=self.storage).run_feasibility_probe(
+                user_id=self.user.id,
+                dataset_id=dataset.id,
+                target_column="target",
+                task_type="classification",
+                model_types=["randomforest"],
+                random_state=42,
+            )
+
+        self.assertIn("not contain enough rows", str(raised.exception))
+
+    @patch("app.workers.tasks.train_model.delay")
+    def test_training_service_rejects_unlearnable_dataset_without_full_charge(
+        self,
+        delay,
+    ) -> None:
+        dataset = self._create_dataset(unlearnable_classification_csv())
+
+        with self.assertRaises(ValueError):
+            TrainingService(self.db, storage=self.storage).enqueue_training_job(
+                user_id=self.user.id,
+                dataset_id=dataset.id,
+                target_column="target",
+                test_size=0.25,
+                random_state=42,
+                task_type="classification",
+                model_type="logreg",
+            )
+
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        self.assertEqual(
+            len(
+                [
+                    entry
+                    for entry in ledger
+                    if entry.operation_type == "feasibility_probe_charge"
+                ]
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                [
+                    entry for entry in ledger if entry.operation_type == "training_charge"
+                ]
+            ),
+            0,
+        )
+        self.assertEqual(self.db.query(TrainingJob).count(), 0)
+        delay.assert_not_called()
 
     def test_training_service_rejects_dataset_owned_by_another_user(self) -> None:
         dataset = self._create_dataset()
@@ -144,7 +351,7 @@ class TrainingServiceTestCase(unittest.TestCase):
         other = self.db.query(User).filter_by(email="other@example.com").one()
 
         with self.assertRaises(ValueError):
-            TrainingService(self.db).enqueue_training_job(
+            TrainingService(self.db, storage=self.storage).enqueue_training_job(
                 user_id=other.id,
                 dataset_id=dataset.id,
                 target_column="target",
@@ -171,9 +378,10 @@ class TrainingServiceTestCase(unittest.TestCase):
             target_options=["target"],
             preview=[],
         )
+        self.storage.objects["datasets/large.csv"] = learnable_classification_csv()
 
         with self.assertRaises(InsufficientBalanceError):
-            TrainingService(self.db).enqueue_training_job(
+            TrainingService(self.db, storage=self.storage).enqueue_training_job(
                 user_id=self.user.id,
                 dataset_id=dataset.id,
                 target_column="target",
@@ -208,8 +416,10 @@ class TrainingServiceTestCase(unittest.TestCase):
             ]
             self.assertIn(get_current_user, dependencies)
 
+    @patch("app.services.storage.ObjectStorageService.get_bytes")
     @patch("app.workers.tasks.train_model.delay", return_value=FakeTask())
-    def test_training_route_enqueues_expected_model(self, _delay) -> None:
+    def test_training_route_enqueues_expected_model(self, _delay, get_bytes) -> None:
+        get_bytes.return_value = learnable_classification_csv()
         dataset = self._create_dataset()
 
         response = training_routes.enqueue_logistic_regression(

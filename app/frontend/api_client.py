@@ -100,6 +100,26 @@ class TabbyApiClient:
             },
         )
 
+    def training_feasibility(
+        self,
+        *,
+        task_type: str,
+        model_type: str,
+        dataset_id: int,
+        target_column: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/training/feasibility",
+            json={
+                "dataset_id": dataset_id,
+                "target_column": target_column,
+                "task_type": task_type,
+                "model_types": [model_type],
+                "random_state": 42,
+            },
+        )
+
     def training_job(self, job_id: int) -> dict[str, Any]:
         return self._request("GET", f"/training/jobs/{job_id}")
 

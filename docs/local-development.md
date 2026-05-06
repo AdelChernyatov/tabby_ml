@@ -125,7 +125,8 @@ Minimal Streamlit flow:
 2. Upload a `.csv` or `.xlsx` dataset from the Dataset tab.
 3. Confirm the returned `dataset_id`, schema, target options, and preview.
 4. Select a target column, task type, and one model from the Training tab.
-5. Start the job and wait for the status panel to show metrics or an error.
+5. Optionally run the 1-credit feasibility probe.
+6. Start the job and wait for the status panel to show metrics or an error.
 6. Use the Balance tab to inspect credits, redeem a promo code, or run a local
    test topup while `BILLING_TEST_MODE=true`.
 
@@ -214,6 +215,15 @@ curl http://127.0.0.1:8000/training/jobs/<job_id> \
   -H 'Authorization: Bearer <access_token>'
 ```
 
+Training feasibility probe:
+
+```sh
+curl -X POST http://127.0.0.1:8000/training/feasibility \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"dataset_id":1,"target_column":"price","task_type":"regression","model_types":["linreg"]}'
+```
+
 Available model endpoints are:
 
 - `/training/regression/linreg`
@@ -223,18 +233,38 @@ Available model endpoints are:
 - `/training/classification/randomforest`
 - `/training/classification/catboost`
 
+Before a model-specific training endpoint creates a full job, it runs the same
+feasibility probe for the selected model. The probe requires at least 63 rows,
+keeps a holdout set, and compares a larger training sample against a Dummy
+baseline. Base sample sizes are 20 and 50 rows. For multiclass classification,
+the probe adapts those sizes to `max(20, class_count * 2)` and
+`max(50, class_count * 5)`. Classification probes use `f1_macro`; regression
+probes use relative RMSE reduction. A model passes when it improves over the
+baseline by at least 5% and either improves by at least 2% between the small and
+large sample or already shows enough signal on the smaller sample.
+
+Classification probes reject likely target-selection mistakes before training:
+numeric high-cardinality targets should use regression, almost-unique labels are
+not suitable class labels, and each class must have at least six examples. If a
+many-class dataset cannot provide the adaptive training and holdout rows, the
+API returns a concrete row requirement instead of rejecting solely because there
+are more than 20 classes.
+
 Training jobs run in Celery. Numeric feature columns pass through unchanged, and
 non-numeric feature columns are TF-IDF encoded before model training. Regression
 jobs return `mae`, `rmse`, and `r2`; classification jobs return `accuracy`,
 `precision_macro`, `recall_macro`, and `f1_macro`.
 
-Training enqueue charges credits before the Celery task is queued. Linear
-models cost 10 credits, Random Forest costs 30 credits, and CatBoost costs 60
-credits for a 100-row, 10-column dataset. The formula is
+The feasibility probe costs 1 credit and is idempotent for the dataset, target,
+and task type. Training enqueue charges full training credits only after the
+probe passes and before the Celery task is queued. Linear models cost 10
+credits, Random Forest costs 30 credits, and CatBoost costs 60 credits for a
+100-row, 10-column dataset. The formula is
 `ceil(base_price * row_count / 100 * column_count / 10)` with a minimum charge
 of 1 credit. Classification and regression variants use the same model-family
-prices. If the wallet balance is too low, the API returns `402 Payment
-Required` and no training job is created.
+prices. If the probe fails, the API returns `400 Bad Request`, charges only the
+probe, and no training job is created. If the wallet balance is too low, the API
+returns `402 Payment Required` and no training job is created.
 
 V1 does not store model artifacts or expose prediction endpoints.
 

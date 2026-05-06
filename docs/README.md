@@ -20,6 +20,8 @@ Implemented today:
 - Wallet and ledger-backed credit accounting with signup bonuses and local
   test-mode topups.
 - Training credit charges with model, row-count, and column-count based pricing.
+- A 1-credit training feasibility probe that compares small-sample model
+  learning against a baseline before full training is charged.
 - Promo code redemption with one redemption per user and `promo_bonus` ledger
   entries.
 - Dataset upload endpoints for `.csv` and `.xlsx` files, including persisted
@@ -27,7 +29,7 @@ Implemented today:
 - Celery worker configuration with Redis-backed task queue.
 - Training task endpoints for queue smoke checks, fake training jobs, and
   persisted async jobs for Linear Regression, Logistic Regression, Random
-  Forest, and CatBoost.
+  Forest, and CatBoost, plus a feasibility probe endpoint.
 - Settings object in `app/config.py`.
 - Docker Compose stack with frontend, API, worker, PostgreSQL, Redis, MinIO,
   and MinIO bucket initialization.

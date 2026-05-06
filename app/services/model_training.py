@@ -38,7 +38,7 @@ def _to_tfidf_text(value: Any) -> str:
 class ModelTrainingRunner:
     def __init__(
         self,
-        db: Session,
+        db: Session | None,
         storage: ObjectStorageService | None = None,
         analyzer: DatasetAnalyzer | None = None,
     ) -> None:

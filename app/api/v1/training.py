@@ -13,11 +13,16 @@ from app.schemas.training import (
     FakeTrainingRequest,
     TaskEnqueueResponse,
     TaskStatusResponse,
+    TrainingFeasibilityRequest,
+    TrainingFeasibilityResponse,
     TrainingJobEnqueueResponse,
     TrainingJobResponse,
     TrainingRequest,
 )
-from app.services.billing import InsufficientBalanceError
+from app.services.billing import (
+    InsufficientBalanceError,
+    calculate_feasibility_probe_price,
+)
 from app.services.training import TrainingRequestError, TrainingService
 from app.workers.celery_app import celery_app
 from app.workers.tasks import fake_train, ping
@@ -52,6 +57,65 @@ def enqueue_fake_training(payload: FakeTrainingRequest) -> TaskEnqueueResponse:
         },
     )
     return TaskEnqueueResponse(task_id=task.id)
+
+
+@router.post("/feasibility", response_model=TrainingFeasibilityResponse)
+def run_training_feasibility_probe(
+    payload: TrainingFeasibilityRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TrainingFeasibilityResponse:
+    try:
+        report = TrainingService(db).run_feasibility_probe(
+            user_id=current_user.id,
+            dataset_id=payload.dataset_id,
+            target_column=payload.target_column,
+            task_type=payload.task_type,
+            model_types=payload.model_types,
+            random_state=payload.random_state,
+        )
+    except InsufficientBalanceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=str(exc),
+        ) from exc
+    except TrainingRequestError as exc:
+        detail = str(exc)
+        status_code = (
+            status.HTTP_404_NOT_FOUND
+            if detail == "Dataset not found"
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=status_code, detail=detail) from exc
+
+    return TrainingFeasibilityResponse(
+        feasible=report.feasible,
+        task_type=report.task_type,
+        target_column=report.target_column,
+        row_count=report.row_count,
+        evaluation_rows=report.evaluation_rows,
+        small_sample_size=report.small_sample_size,
+        large_sample_size=report.large_sample_size,
+        min_baseline_gain=report.min_baseline_gain,
+        min_learning_gain=report.min_learning_gain,
+        probe_price=calculate_feasibility_probe_price(),
+        models=[
+            {
+                "task_type": model.task_type,
+                "model_type": model.model_type,
+                "metric_name": model.metric_name,
+                "baseline_score": model.baseline_score,
+                "small_sample_score": model.small_sample_score,
+                "large_sample_score": model.large_sample_score,
+                "improvement_over_baseline": model.improvement_over_baseline,
+                "learning_gain": model.learning_gain,
+                "passed": model.passed,
+                "reason": model.reason,
+            }
+            for model in report.models
+        ],
+        reason=report.reason,
+    )
 
 
 @router.post("/regression/linreg", response_model=TrainingJobEnqueueResponse)

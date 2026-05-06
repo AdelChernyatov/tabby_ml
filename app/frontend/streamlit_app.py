@@ -12,7 +12,10 @@ from app.frontend.api_client import (
     UploadedDatasetFile,
     api_base_url_from_env,
 )
-from app.services.billing import calculate_training_price
+from app.services.billing import (
+    calculate_feasibility_probe_price,
+    calculate_training_price,
+)
 
 
 TASK_LABELS = {
@@ -68,6 +71,7 @@ def _init_state() -> None:
         "token": None,
         "user": None,
         "dataset": None,
+        "feasibility": None,
         "job": None,
     }
     for key, value in defaults.items():
@@ -84,6 +88,7 @@ def _render_sidebar() -> None:
             st.session_state.token = None
             st.session_state.user = None
             st.session_state.dataset = None
+            st.session_state.feasibility = None
             st.session_state.job = None
             st.rerun()
     else:
@@ -182,6 +187,7 @@ def _render_dataset_upload(client: TabbyApiClient) -> None:
         )
         try:
             st.session_state.dataset = client.upload_dataset(dataset_file)
+            st.session_state.feasibility = None
             st.session_state.job = None
         except TabbyApiError as exc:
             st.error(str(exc))
@@ -236,6 +242,22 @@ def _render_training(client: TabbyApiClient) -> None:
         column_count=int(dataset["column_count"]),
     )
     st.metric("Стоимость", _credits_label(training_price))
+    st.metric("Проверка", _credits_label(calculate_feasibility_probe_price()))
+
+    if st.button("Проверить обучаемость", use_container_width=True):
+        try:
+            st.session_state.feasibility = client.training_feasibility(
+                task_type=task_type,
+                model_type=model_type,
+                dataset_id=dataset["dataset_id"],
+                target_column=target_column,
+            )
+        except TabbyApiError as exc:
+            st.error(str(exc))
+
+    feasibility = st.session_state.feasibility
+    if feasibility:
+        _render_feasibility(feasibility)
 
     if st.button("Запустить обучение", use_container_width=True):
         try:
@@ -284,6 +306,21 @@ def _render_job_status(client: TabbyApiClient, job_id: int) -> None:
             pd.DataFrame(
                 [{"metric": key, "value": value} for key, value in job["metrics"].items()]
             ),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+
+def _render_feasibility(feasibility: dict) -> None:
+    if feasibility.get("feasible"):
+        st.success(feasibility["reason"])
+    else:
+        st.warning(feasibility["reason"])
+
+    models = feasibility.get("models", [])
+    if models:
+        st.dataframe(
+            pd.DataFrame(models),
             use_container_width=True,
             hide_index=True,
         )

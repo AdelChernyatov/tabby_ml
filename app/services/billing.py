@@ -37,6 +37,11 @@ TRAINING_BASE_PRICES = {
     ("classification", "randomforest"): 30,
     ("classification", "catboost"): 60,
 }
+FEASIBILITY_PROBE_PRICE = 1
+
+
+def calculate_feasibility_probe_price() -> int:
+    return FEASIBILITY_PROBE_PRICE
 
 
 def calculate_training_price(

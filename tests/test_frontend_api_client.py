@@ -87,6 +87,37 @@ class FrontendApiClientTestCase(unittest.TestCase):
             },
         )
 
+    def test_training_feasibility_posts_selected_model_probe(self) -> None:
+        session = Mock()
+        session.request.return_value = FakeResponse(200, {"feasible": True})
+        client = TabbyApiClient(
+            base_url="http://api.test",
+            token="token-1",
+            session=session,
+        )
+
+        client.training_feasibility(
+            task_type="classification",
+            model_type="logreg",
+            dataset_id=3,
+            target_column="churn",
+        )
+
+        args = session.request.call_args.args
+        kwargs = session.request.call_args.kwargs
+        self.assertEqual(args[0], "POST")
+        self.assertEqual(args[1], "http://api.test/training/feasibility")
+        self.assertEqual(
+            kwargs["json"],
+            {
+                "dataset_id": 3,
+                "target_column": "churn",
+                "task_type": "classification",
+                "model_types": ["logreg"],
+                "random_state": 42,
+            },
+        )
+
     def test_http_error_becomes_readable_client_error(self) -> None:
         session = Mock()
         session.request.return_value = FakeResponse(

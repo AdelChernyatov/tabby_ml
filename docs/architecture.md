@@ -28,6 +28,8 @@ supports:
 - one selected training job at a time through the implemented model-specific
   `/training/...` endpoints, with the selected model's credit cost displayed
   before enqueue;
+- an explicit training feasibility probe for the selected dataset, target,
+  task, and model before launching full training;
 - persisted training job polling through `/training/jobs/{job_id}`;
 - metric and error display from the training job response;
 - wallet, ledger, promo redemption, and local test topup flows.
@@ -76,6 +78,14 @@ The API service uses FastAPI. It currently exposes:
 - `POST /training/test-task` - enqueues a minimal Celery ping task.
 - `POST /training/fake` - enqueues a fake training task with `dataset_id` and
   `target_column`.
+- `POST /training/feasibility` - charges 1 credit and runs a synchronous
+  feasibility probe for an authenticated persisted dataset, selected target,
+  task type, and one or more supported model types. The probe validates the
+  data, keeps a holdout set, trains each selected model on small and large
+  samples, compares the larger run against a Dummy baseline, and returns
+  per-model pass/fail metrics. The base sample sizes are 20 and 50 rows. For
+  multiclass classification, sample sizes grow with class count so each class
+  has representation in the probe.
 - `POST /training/regression/linreg` - creates an authenticated async training
   job for scikit-learn Linear Regression.
 - `POST /training/regression/randomforest` - creates an authenticated async
@@ -93,8 +103,18 @@ The API service uses FastAPI. It currently exposes:
 - `GET /training/tasks/{task_id}` - returns Celery task status and, when
   complete, the task result or error.
 
-Model-specific training endpoints charge credits before queueing the Celery
-task.
+Model-specific training endpoints run the same feasibility probe for the
+selected model before queueing the Celery task. If the probe does not find
+enough signal, the API charges only the 1-credit feasibility probe and rejects
+the full training request. If the probe passes, the API records an idempotent
+`feasibility_probe_charge`, charges the model-specific `training_charge`, and
+then queues the Celery task.
+
+Classification feasibility also diagnoses target selection mistakes before
+training. Numeric high-cardinality targets are rejected with a recommendation to
+use regression, almost-unique labels are rejected as unsuitable classification
+targets, and many-class datasets are accepted only when they have enough rows
+and at least six examples per class for a reliable small probe.
 
 The auth code is split into small backend layers:
 
@@ -113,10 +133,13 @@ Billing uses the same SQLAlchemy session boundary:
 - `app/services/billing.py` - `credit`, `charge`, `check_balance`, and training
   price calculation logic.
 
-Training billing charges are recorded as `training_charge` debit ledger entries
-related to the created `training_job`. Linear Regression and Logistic
-Regression cost 10 credits for a 100-row, 10-column dataset, Random Forest
-costs 30, and CatBoost costs 60. The API scales that base price with
+Feasibility probe charges are recorded as `feasibility_probe_charge` debit
+ledger entries related to `training_feasibility_probe` and are idempotent for
+the dataset, target column, and task type. Training billing charges are recorded
+as `training_charge` debit ledger entries related to the created
+`training_job`. Linear Regression and Logistic Regression cost 10 credits for a
+100-row, 10-column dataset, Random Forest costs 30, and CatBoost costs 60. The
+API scales that base price with
 `ceil(base_price * row_count / 100 * column_count / 10)` and enforces a minimum
 1-credit charge.
 
@@ -232,10 +255,13 @@ The intended end-to-end flow is:
 1. User uploads a dataset; the API stores the file in MinIO and metadata in
    PostgreSQL.
 2. User selects a target column and one of the supported training endpoints.
-3. API validates ownership, charges the user's wallet, and records a queued
-   training job.
-4. Worker consumes the job, loads the dataset from MinIO, trains the selected
+3. API validates ownership and runs a small feasibility probe against a
+   baseline.
+4. If the probe passes, API charges the user's wallet and records a queued
+   training job. If it fails, full training is rejected without a full training
+   charge.
+5. Worker consumes the job, loads the dataset from MinIO, trains the selected
    model, and writes metrics/status to PostgreSQL.
-5. Future API endpoints expose model artifacts and predictions.
-6. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
+6. Future API endpoints expose model artifacts and predictions.
+7. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
    around these product flows once the contracts are implemented.
