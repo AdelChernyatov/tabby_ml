@@ -1,9 +1,9 @@
 # Tabby ML Documentation
 
 Tabby ML is an early-stage backend for an AutoML-light SaaS/MVP product. The
-repository currently provides local infrastructure, a FastAPI service, a Celery
-worker, persisted dataset uploads, and first-pass async training jobs for
-classical models on tabular data.
+repository currently provides local infrastructure, a FastAPI service, a
+Streamlit frontend, a Celery worker, persisted dataset uploads, and first-pass
+async training jobs for classical models on tabular data.
 
 ## Current Snapshot
 
@@ -12,6 +12,9 @@ Implemented today:
 - Python entry point in `main.py`.
 - FastAPI application in `app/main.py` with `/`, `/health`, and auth endpoints:
   `POST /auth/register`, `POST /auth/login`, and `GET /auth/me`.
+- Streamlit frontend in `app/frontend/streamlit_app.py` for registration,
+  login, dataset upload, single-model training, metrics, wallet, topups, and
+  promo redemption.
 - PostgreSQL-backed `User` model with a minimal repository and auth service.
 - Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
 - Wallet and ledger-backed credit accounting with signup bonuses and local
@@ -25,8 +28,8 @@ Implemented today:
   persisted async jobs for Linear Regression, Logistic Regression, Random
   Forest, and CatBoost.
 - Settings object in `app/config.py`.
-- Docker Compose stack with API, worker, PostgreSQL, Redis, MinIO, and MinIO
-  bucket initialization.
+- Docker Compose stack with frontend, API, worker, PostgreSQL, Redis, MinIO,
+  and MinIO bucket initialization.
 
 Not implemented yet:
 

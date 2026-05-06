@@ -257,14 +257,16 @@ class ModelTrainingRunnerTestCase(unittest.TestCase):
             {"accuracy", "precision_macro", "recall_macro", "f1_macro"},
         )
 
-    def test_non_numeric_feature_column_is_rejected(self) -> None:
+    def test_categorical_feature_column_is_tfidf_encoded_for_training(self) -> None:
         dataset = self._create_dataset(
-            b"feature_a,city,target\n1,Paris,10\n2,London,20\n3,Rome,30\n"
+            b"feature_a,city,target\n"
+            b"1,A,10\n2,B,20\n3,A,30\n4,B,40\n5,A,50\n6,B,60\n"
         )
         job = self._create_job(dataset.id, "regression", "linreg")
 
-        with self.assertRaises(ModelTrainingError):
-            ModelTrainingRunner(self.db, storage=self.storage).train(job, dataset)
+        metrics = ModelTrainingRunner(self.db, storage=self.storage).train(job, dataset)
+
+        self.assertEqual(set(metrics), {"mae", "rmse", "r2"})
 
     def test_missing_target_values_are_rejected(self) -> None:
         dataset = self._create_dataset(

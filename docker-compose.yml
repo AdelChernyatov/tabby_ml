@@ -41,6 +41,32 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command:
+      [
+        "streamlit",
+        "run",
+        "app/frontend/streamlit_app.py",
+        "--server.address=0.0.0.0",
+        "--server.port=8501",
+      ]
+    env_file:
+      - .env
+    environment:
+      APP_ROLE: frontend
+      TABBY_API_BASE_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    volumes:
+      - .:/app
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     env_file:

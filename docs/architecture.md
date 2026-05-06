@@ -5,6 +5,36 @@ behavior is called out separately from implemented behavior.
 
 ## Runtime Components
 
+### Frontend Service
+
+Paths:
+
+- `app/frontend/streamlit_app.py` - Streamlit application.
+- `app/frontend/api_client.py` - small HTTP client for the FastAPI backend.
+
+The Docker Compose `frontend` service runs Streamlit on port `8501` and uses
+`TABBY_API_BASE_URL=http://api:8000` inside the Compose network. For local
+direct runs, the frontend defaults to `http://127.0.0.1:8000` unless
+`TABBY_API_BASE_URL` is set.
+
+The frontend is a thin API client and does not own product state. It currently
+supports:
+
+- registration and login through `/auth/register` and `/auth/login`;
+- in-memory session token storage through Streamlit session state;
+- current user lookup through `/auth/me`;
+- API health display through `/health`;
+- authenticated `.csv` and `.xlsx` dataset upload through `/datasets`;
+- dataset schema, target options, and preview display;
+- one selected training job at a time through the implemented model-specific
+  `/training/...` endpoints;
+- persisted training job polling through `/training/jobs/{job_id}`;
+- metric and error display from the training job response;
+- wallet, ledger, promo redemption, and local test topup flows.
+
+The frontend does not implement dataset history, job history, model comparison,
+prediction, admin promo management, or persistent browser token storage.
+
 ### API Service
 
 Paths:
@@ -117,9 +147,10 @@ broker and result backend. Implemented tasks are:
 - `training.fake_train` - sleeps briefly and returns fake model metrics for a
   supplied dataset id and target column.
 - `training.train_model` - loads a persisted dataset from MinIO, validates
-  numeric feature-only training data, trains the selected scikit-learn or
-  CatBoost model, writes compact metrics to PostgreSQL, and marks the training
-  job completed or failed.
+  training data, passes numeric features through unchanged, TF-IDF encodes
+  non-numeric features, trains the selected scikit-learn or CatBoost model,
+  writes compact metrics to PostgreSQL, and marks the training job completed or
+  failed.
 
 Paid billing provider integration, model artifact handling, prediction serving,
 and OpenAI Harness integration are not implemented yet.
@@ -149,6 +180,7 @@ Path: `docker-compose.yml`
 
 The local stack contains:
 
+- `frontend` - runs Streamlit for the local MVP web UI.
 - `api` - runs `python -m app.api.server`.
 - `worker` - runs `celery -A app.workers.celery_app:celery_app worker`.
 - `postgres` - PostgreSQL 16 with a healthcheck.

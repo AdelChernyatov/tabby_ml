@@ -2,7 +2,9 @@ from typing import Any
 
 import pandas as pd
 from catboost import CatBoostClassifier, CatBoostRegressor
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -24,6 +26,13 @@ from app.services.storage import ObjectStorageService
 
 class ModelTrainingError(ValueError):
     """Raised when a model cannot be trained from a persisted dataset."""
+
+
+def _to_tfidf_text(value: Any) -> str:
+    text = str(value).strip()
+    if not text:
+        return "__blank__"
+    return text
 
 
 class ModelTrainingRunner:
@@ -54,6 +63,14 @@ class ModelTrainingRunner:
             random_state=job.random_state,
         )
 
+        numeric_features, categorical_features = self._split_feature_columns(features)
+        preprocessor = self._build_feature_preprocessor(
+            numeric_features,
+            categorical_features,
+        )
+        train_features = preprocessor.fit_transform(train_features)
+        test_features = preprocessor.transform(test_features)
+
         model = self._build_model(job.model_type, job.task_type, job.random_state)
         model.fit(train_features, train_target)
         predictions = model.predict(test_features)
@@ -77,17 +94,6 @@ class ModelTrainingRunner:
         if features.shape[1] == 0:
             raise ModelTrainingError("Dataset must contain at least one feature column")
 
-        non_numeric_features = [
-            str(column)
-            for column in features.columns
-            if not pd.api.types.is_numeric_dtype(features[column])
-        ]
-        if non_numeric_features:
-            raise ModelTrainingError(
-                "Only numeric feature columns are supported: "
-                + ", ".join(non_numeric_features)
-            )
-
         if features.isna().any().any():
             raise ModelTrainingError("Feature columns cannot contain missing values")
 
@@ -104,6 +110,45 @@ class ModelTrainingRunner:
             )
 
         return dataframe
+
+    def _split_feature_columns(
+        self,
+        features: pd.DataFrame,
+    ) -> tuple[list[str], list[str]]:
+        numeric_features = [
+            str(column)
+            for column in features.columns
+            if pd.api.types.is_numeric_dtype(features[column])
+        ]
+        categorical_features = [
+            str(column)
+            for column in features.columns
+            if not pd.api.types.is_numeric_dtype(features[column])
+        ]
+        return numeric_features, categorical_features
+
+    def _build_feature_preprocessor(
+        self,
+        numeric_features: list[str],
+        categorical_features: list[str],
+    ) -> ColumnTransformer:
+        transformers: list[tuple[str, Any, Any]] = []
+        if numeric_features:
+            transformers.append(("numeric", "passthrough", numeric_features))
+
+        for index, column in enumerate(categorical_features):
+            transformers.append(
+                (
+                    f"tfidf_{index}",
+                    TfidfVectorizer(
+                        preprocessor=_to_tfidf_text,
+                        token_pattern=r"(?u)\b\w+\b",
+                    ),
+                    column,
+                )
+            )
+
+        return ColumnTransformer(transformers=transformers)
 
     def _build_model(self, model_type: str, task_type: str, random_state: int):
         if task_type == "regression" and model_type == "linreg":

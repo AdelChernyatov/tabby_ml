@@ -8,7 +8,7 @@
 
 Runtime dependencies are declared in `pyproject.toml`. The API uses FastAPI,
 SQLAlchemy, psycopg, Uvicorn, Celery, Redis, MinIO, pandas, scikit-learn,
-CatBoost, and pydantic-settings.
+CatBoost, and pydantic-settings. The local web UI uses Streamlit and requests.
 
 ## Environment
 
@@ -23,6 +23,8 @@ Important settings:
 - `APP_ENV` - environment label included in application logs.
 - `APP_ROLE` - default service label for local direct runs; Docker Compose
   overrides it per service.
+- `TABBY_API_BASE_URL` - API base URL used by the Streamlit frontend. Docker
+  Compose sets this to `http://api:8000` for the `frontend` service.
 - `LOG_LEVEL` - application log level, for example `INFO` or `DEBUG`.
 - `LOG_FORMAT` - application log format. Defaults to `json`; set `plain` only
   for local debugging.
@@ -55,10 +57,16 @@ docker compose up --build
 
 Expected services:
 
+- Streamlit frontend on `http://localhost:8501` by default.
 - API on `http://localhost:8000` by default.
 - API health endpoint at `http://localhost:8000/health`.
 - Celery worker consuming from Redis.
 - MinIO console on `http://localhost:9001` by default.
+
+The frontend supports registration, login, authenticated dataset upload,
+single-model training job submission, job status polling, metrics display,
+wallet balance, ledger display, promo redemption, and local test topups. It
+stores the access token only in the current Streamlit session state.
 
 ## Logs
 
@@ -71,6 +79,7 @@ Useful commands:
 ```sh
 docker compose logs -f api
 docker compose logs -f worker
+docker compose logs -f frontend
 ```
 
 Each application log event includes a timestamp, level, service, environment,
@@ -97,6 +106,28 @@ Then check:
 ```sh
 curl http://127.0.0.1:8000/health
 ```
+
+Run the Streamlit frontend without Docker:
+
+```sh
+TABBY_API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run app/frontend/streamlit_app.py
+```
+
+When the full Docker Compose stack is running, open:
+
+```text
+http://localhost:8501
+```
+
+Minimal Streamlit flow:
+
+1. Register or log in from the first screen.
+2. Upload a `.csv` or `.xlsx` dataset from the Dataset tab.
+3. Confirm the returned `dataset_id`, schema, target options, and preview.
+4. Select a target column, task type, and one model from the Training tab.
+5. Start the job and wait for the status panel to show metrics or an error.
+6. Use the Balance tab to inspect credits, redeem a promo code, or run a local
+   test topup while `BILLING_TEST_MODE=true`.
 
 Minimal auth and wallet flow:
 
@@ -192,7 +223,8 @@ Available model endpoints are:
 - `/training/classification/randomforest`
 - `/training/classification/catboost`
 
-Training jobs run in Celery. V1 requires numeric feature columns only. Regression
+Training jobs run in Celery. Numeric feature columns pass through unchanged, and
+non-numeric feature columns are TF-IDF encoded before model training. Regression
 jobs return `mae`, `rmse`, and `r2`; classification jobs return `accuracy`,
 `precision_macro`, `recall_macro`, and `f1_macro`. V1 does not charge credits,
 store model artifacts, or expose prediction endpoints.
