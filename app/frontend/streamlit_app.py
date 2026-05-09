@@ -54,7 +54,6 @@ def main() -> None:
     client = TabbyApiClient(base_url=api_base_url, token=st.session_state.token)
 
     st.title("Tabby ML")
-    st.caption(f"Streamlit MVP frontend. API: {api_base_url}")
 
     with st.sidebar:
         _render_sidebar()
