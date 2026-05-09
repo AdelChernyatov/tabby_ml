@@ -175,7 +175,7 @@ Minimal Streamlit flow:
 
 1. Register or log in from the first screen.
 2. Upload a `.csv` or `.xlsx` dataset from the Dataset tab.
-3. Confirm the returned `dataset_id`, schema, target options, and preview.
+3. Confirm the saved dataset summary, schema, target options, and preview.
 4. Select a target column, task type, and one model from the Training tab.
 5. Optionally run the 1-credit feasibility probe.
 6. Start the job and wait for the status panel to show metrics or an error.

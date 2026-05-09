@@ -171,15 +171,7 @@ def _render_profile(client: TabbyApiClient) -> None:
         st.error(str(exc))
         return
 
-    cols = st.columns(3)
-    cols[0].metric("User ID", user["id"])
-    cols[1].metric("Email", user["email"])
-    cols[2].metric("Активен", "Да" if user.get("is_active") else "Нет")
-
-    if st.session_state.dataset:
-        st.info(f"Текущий dataset_id: {st.session_state.dataset['dataset_id']}")
-    if st.session_state.job:
-        st.info(f"Текущий job_id: {st.session_state.job['job_id']}")
+    st.metric("Email", user["email"])
 
 
 def _render_dataset_upload(client: TabbyApiClient) -> None:
@@ -207,7 +199,7 @@ def _render_dataset_upload(client: TabbyApiClient) -> None:
         st.info("Загрузите датасет, чтобы выбрать target и запустить обучение.")
         return
 
-    st.success(f"Датасет сохранен: dataset_id={dataset['dataset_id']}")
+    st.success("Датасет сохранен.")
     cols = st.columns(4)
     cols[0].metric("Файл", dataset["filename"])
     cols[1].metric("Тип", dataset["file_type"])
@@ -300,11 +292,10 @@ def _render_job_status(client: TabbyApiClient, job_id: int) -> None:
         return
 
     status = job.get("status", "unknown")
-    cols = st.columns(4)
-    cols[0].metric("Job ID", job["job_id"])
-    cols[1].metric("Статус", STATUS_LABELS.get(status, status))
-    cols[2].metric("Task", TASK_LABELS.get(job["task_type"], job["task_type"]))
-    cols[3].metric("Model", job["model_type"])
+    cols = st.columns(3)
+    cols[0].metric("Статус", STATUS_LABELS.get(status, status))
+    cols[1].metric("Task", TASK_LABELS.get(job["task_type"], job["task_type"]))
+    cols[2].metric("Model", job["model_type"])
 
     if status in {"queued", "running"}:
         st.info("Обучение еще выполняется. Обновление статуса каждые 3 секунды.")
@@ -344,7 +335,7 @@ def _render_inference(client: TabbyApiClient) -> None:
     job = st.session_state.job
     dataset = st.session_state.dataset
     if not job:
-        st.warning("Сначала запустите обучение и дождитесь завершения job.")
+        st.warning("Сначала запустите обучение и дождитесь его завершения.")
         return
 
     try:
@@ -358,11 +349,11 @@ def _render_inference(client: TabbyApiClient) -> None:
         st.warning("Инференс доступен только для завершенной модели.")
         return
     if not dataset or dataset.get("dataset_id") != job.get("dataset_id"):
-        st.warning("Для текущей job нет schema датасета в сессии.")
+        st.warning("Для текущего обучения нет схемы датасета в сессии.")
         return
 
     st.caption(
-        f"job_id={job['job_id']} · {job['task_type']} · {job['model_type']}"
+        f"{TASK_LABELS.get(job['task_type'], job['task_type'])} · {job['model_type']}"
     )
     single_tab, batch_tab, export_tab = st.tabs(["Строка", "Batch", "Модель"])
     feature_columns = [
@@ -452,7 +443,7 @@ def _render_batch_inference(client: TabbyApiClient, job: dict) -> None:
         st.download_button(
             "Скачать CSV результата",
             data=frame.to_csv(index=False).encode(),
-            file_name=f"predictions-job-{job['job_id']}.csv",
+            file_name="predictions.csv",
             mime="text/csv",
             use_container_width=True,
         )
