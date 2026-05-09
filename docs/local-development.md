@@ -25,11 +25,14 @@ Important settings:
 - `APP_ROLE` - default service label for local direct runs; Docker Compose
   overrides it per service.
 - `TABBY_API_BASE_URL` - API base URL used by the Streamlit frontend. Docker
-  Compose sets this to `http://api:8000` for the `frontend` service.
+  Compose sets this to `http://nginx` for the `frontend` service so local UI
+  requests use the same API load balancer as external clients.
 - `LOG_LEVEL` - application log level, for example `INFO` or `DEBUG`.
 - `LOG_FORMAT` - application log format. Defaults to `json`; set `plain` only
   for local debugging.
 - `API_HOST`, `API_PORT` - API bind host and port.
+- `API_PUBLIC_PORT` - host port exposed by nginx for the API. Defaults to
+  `8000`.
 - `POSTGRES_*` - database service configuration.
 - `DATABASE_URL` - optional complete SQLAlchemy database URL override.
 - `REDIS_HOST`, `REDIS_PORT` - Redis service configuration.
@@ -37,6 +40,8 @@ Important settings:
   database 0 from `REDIS_HOST` and `REDIS_PORT`.
 - `CELERY_RESULT_BACKEND` - optional complete Celery result backend URL.
   Defaults to Redis database 1 from `REDIS_HOST` and `REDIS_PORT`.
+- `CELERY_WORKER_CONCURRENCY` - number of tasks each worker container runs at
+  once. Defaults to `1`; scale worker containers for more parallel jobs.
 - `MINIO_*` - object storage and bucket configuration.
 - `AUTH_SECRET_KEY` - key used to sign local JWT access tokens.
 - `AUTH_ACCESS_TOKEN_EXPIRE_MINUTES` - access token lifetime.
@@ -59,8 +64,10 @@ docker compose up --build
 Expected services:
 
 - Streamlit frontend on `http://localhost:8501` by default.
-- API on `http://localhost:8000` by default.
+- API on `http://localhost:8000` by default through nginx.
 - API health endpoint at `http://localhost:8000/health`.
+- nginx reverse proxy forwarding API traffic to one or more API containers.
+- one-shot database migration service that exits after Alembic upgrades finish.
 - Celery worker consuming from Redis.
 - MinIO console on `http://localhost:9001` by default.
 
@@ -87,11 +94,30 @@ uv run alembic upgrade head
 ```
 
 The API still runs `Base.metadata.create_all` on startup as a local fallback,
-but new schema changes should be represented as Alembic revisions. The Docker
-Compose API service runs `python -m app.db.migrate` before starting Uvicorn.
-That bootstrap command upgrades a fresh database and, for old local databases
-created before Alembic, stamps the matching baseline before applying newer
-revisions.
+but new schema changes should be represented as Alembic revisions. Docker
+Compose runs migrations through a separate one-shot `migrate` service before
+API containers start. That bootstrap command upgrades a fresh database and, for
+old local databases created before Alembic, stamps the matching baseline before
+applying newer revisions.
+
+Run migrations explicitly when needed:
+
+```sh
+docker compose run --rm migrate
+```
+
+Scale API and worker containers manually with Docker Compose:
+
+```sh
+docker compose up --build --scale api=3 --scale worker=2
+```
+
+The API containers do not publish host ports directly. nginx publishes the
+external API port and resolves the `api` service through Docker DNS, so multiple
+API containers can share the same external `http://localhost:8000` entrypoint.
+Workers share Redis as the Celery broker and result backend. Keep
+`CELERY_WORKER_CONCURRENCY=1` for local ML workloads unless the machine has
+enough CPU and memory for multiple training jobs per worker container.
 
 ## Logs
 
@@ -103,6 +129,7 @@ Useful commands:
 
 ```sh
 docker compose logs -f api
+docker compose logs -f nginx
 docker compose logs -f worker
 docker compose logs -f frontend
 ```

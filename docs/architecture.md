@@ -13,8 +13,9 @@ Paths:
 - `app/frontend/api_client.py` - small HTTP client for the FastAPI backend.
 
 The Docker Compose `frontend` service runs Streamlit on port `8501` and uses
-`TABBY_API_BASE_URL=http://api:8000` inside the Compose network. For local
-direct runs, the frontend defaults to `http://127.0.0.1:8000` unless
+`TABBY_API_BASE_URL=http://nginx` inside the Compose network, so frontend API
+requests go through the same nginx entrypoint as external API clients. For
+local direct runs, the frontend defaults to `http://127.0.0.1:8000` unless
 `TABBY_API_BASE_URL` is set.
 
 The frontend is a thin API client and does not own product state. It currently
@@ -195,6 +196,21 @@ request with method, path, status, duration, and client host. Uvicorn access
 logs are disabled in the Compose launcher to avoid duplicate non-application
 request logs.
 
+Docker Compose does not publish API container ports directly. nginx is the
+external HTTP entrypoint and forwards traffic to one or more API containers on
+the internal Compose network. API containers can be scaled manually with
+`docker compose up --scale api=N`.
+
+### Nginx Service
+
+Path: `deploy/nginx/default.conf`
+
+The Docker Compose `nginx` service publishes the external API port and proxies
+all HTTP requests to `api:8000`. It uses Docker DNS (`127.0.0.11`) so the
+service name can resolve API replicas inside the Compose network. The proxy
+forwards the original `Host`, `X-Real-IP`, and `X-Forwarded-*` headers and
+allows uploads larger than the current 10 MB dataset limit.
+
 ### Worker Service
 
 Paths:
@@ -204,7 +220,9 @@ Paths:
 - `app/worker.py` - legacy placeholder loop, no longer used by Docker Compose.
 
 The Docker Compose `worker` service runs a Celery worker with Redis as the
-broker and result backend. Implemented tasks are:
+broker and result backend. Worker containers can be scaled manually with
+`docker compose up --scale worker=N`; each container defaults to
+`CELERY_WORKER_CONCURRENCY=1` for local ML workloads. Implemented tasks are:
 
 - `worker.ping` - returns a minimal `{"status": "ok"}` payload for queue
   verification.
@@ -232,7 +250,9 @@ The settings file covers API, PostgreSQL, Redis, Celery, MinIO, and worker
 polling configuration, plus auth token settings. The SQLAlchemy database URL is
 derived from the PostgreSQL settings unless `DATABASE_URL` is provided directly.
 Celery broker and result backend URLs are derived from Redis unless
-`CELERY_BROKER_URL` or `CELERY_RESULT_BACKEND` is provided directly.
+`CELERY_BROKER_URL` or `CELERY_RESULT_BACKEND` is provided directly. nginx uses
+`API_PUBLIC_PORT` from the Compose environment for the external API port, while
+API containers bind to port `8000` inside the Compose network.
 Billing settings cover the signup bonus amount, whether local test topups are
 enabled, and startup promo code seeding through `PROMO_SEED_CODES`.
 Logging settings cover the environment label, service role, log level, and
@@ -245,6 +265,8 @@ Path: `docker-compose.yml`
 The local stack contains:
 
 - `frontend` - runs Streamlit for the local MVP web UI.
+- `nginx` - publishes the external API port and load balances API traffic.
+- `migrate` - one-shot Alembic migration runner used before API startup.
 - `api` - runs `python -m app.api.server`.
 - `worker` - runs `celery -A app.workers.celery_app:celery_app worker`.
 - `postgres` - PostgreSQL 16 with a healthcheck.
@@ -253,6 +275,17 @@ The local stack contains:
 - `minio-init` - creates the configured bucket.
 
 Volumes persist PostgreSQL, Redis, and MinIO data across restarts.
+
+The API and worker services are designed for manual Docker Compose scaling:
+
+```sh
+docker compose up --build --scale api=3 --scale worker=2
+```
+
+The API service does not publish host ports, so multiple API containers can run
+without port conflicts. nginx keeps the external API URL stable at
+`http://localhost:${API_PUBLIC_PORT:-8000}`. Workers share Redis as the Celery
+broker and result backend.
 
 Application logs are intentionally stored by the container runtime for the MVP.
 The repository does not write application log files. A later staging or
