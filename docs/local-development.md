@@ -8,7 +8,8 @@
 
 Runtime dependencies are declared in `pyproject.toml`. The API uses FastAPI,
 SQLAlchemy, psycopg, Uvicorn, Celery, Redis, MinIO, pandas, scikit-learn,
-CatBoost, and pydantic-settings. The local web UI uses Streamlit and requests.
+CatBoost, joblib, Alembic, and pydantic-settings. The local web UI uses
+Streamlit and requests.
 
 ## Environment
 
@@ -65,8 +66,32 @@ Expected services:
 
 The frontend supports registration, login, authenticated dataset upload,
 single-model training job submission, job status polling, metrics display,
-wallet balance, ledger display, promo redemption, and local test topups. It
-stores the access token only in the current Streamlit session state.
+single-row and batch inference for completed jobs, paid `.joblib` model
+download, wallet balance, ledger display, promo redemption, and local test
+topups. It stores the access token only in the current Streamlit session state.
+
+## Database Migrations
+
+Alembic revisions define the database schema:
+
+```sh
+uv run alembic upgrade head
+```
+
+For local databases that were created before Alembic but already match the
+baseline schema, stamp the baseline and then upgrade:
+
+```sh
+uv run alembic stamp 20260509_0001
+uv run alembic upgrade head
+```
+
+The API still runs `Base.metadata.create_all` on startup as a local fallback,
+but new schema changes should be represented as Alembic revisions. The Docker
+Compose API service runs `python -m app.db.migrate` before starting Uvicorn.
+That bootstrap command upgrades a fresh database and, for old local databases
+created before Alembic, stamps the matching baseline before applying newer
+revisions.
 
 ## Logs
 
@@ -127,7 +152,9 @@ Minimal Streamlit flow:
 4. Select a target column, task type, and one model from the Training tab.
 5. Optionally run the 1-credit feasibility probe.
 6. Start the job and wait for the status panel to show metrics or an error.
-6. Use the Balance tab to inspect credits, redeem a promo code, or run a local
+7. Use the Inference tab to run a single prediction, upload a batch file, or
+   prepare a `.joblib` model download.
+8. Use the Balance tab to inspect credits, redeem a promo code, or run a local
    test topup while `BILLING_TEST_MODE=true`.
 
 Minimal auth and wallet flow:
@@ -251,9 +278,11 @@ API returns a concrete row requirement instead of rejecting solely because there
 are more than 20 classes.
 
 Training jobs run in Celery. Numeric feature columns pass through unchanged, and
-non-numeric feature columns are TF-IDF encoded before model training. Regression
-jobs return `mae`, `rmse`, and `r2`; classification jobs return `accuracy`,
-`precision_macro`, `recall_macro`, and `f1_macro`.
+non-numeric feature columns are TF-IDF encoded inside a serialized pipeline
+before model training. Regression jobs return `mae`, `rmse`, and `r2`;
+classification jobs return `accuracy`, `precision_macro`, `recall_macro`, and
+`f1_macro`. Completed jobs store a `pipeline_joblib` artifact in MinIO and a
+`model_artifacts` metadata row in PostgreSQL.
 
 The feasibility probe costs 1 credit and is idempotent for the dataset, target,
 and task type. Training enqueue charges full training credits only after the
@@ -264,9 +293,41 @@ credits, Random Forest costs 30 credits, and CatBoost costs 60 credits for a
 of 1 credit. Classification and regression variants use the same model-family
 prices. If the probe fails, the API returns `400 Bad Request`, charges only the
 probe, and no training job is created. If the wallet balance is too low, the API
-returns `402 Payment Required` and no training job is created.
+returns `402 Payment Required` and no training job is created. If a queued
+training job later fails in the worker, the `training_charge` amount is credited
+back with a `training_refund` ledger entry for that job. The completed
+feasibility probe charge is not refunded.
 
-V1 does not store model artifacts or expose prediction endpoints.
+Completed-model inference:
+
+```sh
+curl -X POST http://127.0.0.1:8000/inference/jobs/<job_id>/predict \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"idempotency_key":"predict-1","features":{"feature_a":42,"feature_b":420}}'
+
+curl -X POST http://127.0.0.1:8000/inference/jobs/<job_id>/batch \
+  -H 'Authorization: Bearer <access_token>' \
+  -F 'idempotency_key=batch-1' \
+  -F 'file=@/path/to/features.csv'
+
+curl -X POST http://127.0.0.1:8000/inference/jobs/<job_id>/batch.csv \
+  -H 'Authorization: Bearer <access_token>' \
+  -F 'idempotency_key=batch-csv-1' \
+  -F 'file=@/path/to/features.csv' \
+  -o predictions.csv
+
+curl http://127.0.0.1:8000/inference/jobs/<job_id>/model \
+  -H 'Authorization: Bearer <access_token>' \
+  -o model.joblib
+```
+
+Single prediction costs 1 credit. Batch prediction accepts CSV/XLSX files up to
+10 MB and 5000 rows, and costs `10 + ceil(rows / 100) * 5` credits. Model
+export costs 50 credits once per completed job; repeated downloads of the same
+job use the idempotent ledger entry and do not charge again. Batch files must
+contain the feature columns used during training. A target column may be
+included and is ignored.
 
 The worker is designed for the Docker Compose network because Celery connects
 to `redis` by default. For non-Docker local runs, set `REDIS_HOST=127.0.0.1` or

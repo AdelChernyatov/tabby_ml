@@ -38,10 +38,28 @@ TRAINING_BASE_PRICES = {
     ("classification", "catboost"): 60,
 }
 FEASIBILITY_PROBE_PRICE = 1
+MODEL_EXPORT_PRICE = 50
+SINGLE_INFERENCE_PRICE = 1
+BATCH_INFERENCE_BASE_PRICE = 10
+BATCH_INFERENCE_PRICE_PER_100_ROWS = 5
 
 
 def calculate_feasibility_probe_price() -> int:
     return FEASIBILITY_PROBE_PRICE
+
+
+def calculate_model_export_price() -> int:
+    return MODEL_EXPORT_PRICE
+
+
+def calculate_single_inference_price() -> int:
+    return SINGLE_INFERENCE_PRICE
+
+
+def calculate_batch_inference_price(row_count: int) -> int:
+    billable_rows = max(row_count, 1)
+    row_units = math.ceil(billable_rows / 100)
+    return BATCH_INFERENCE_BASE_PRICE + row_units * BATCH_INFERENCE_PRICE_PER_100_ROWS
 
 
 def calculate_training_price(
@@ -123,6 +141,20 @@ class BillingService:
         self._validate_amount(amount)
         wallet = self.wallets.get_by_user_id(user_id)
         return bool(wallet and wallet.balance >= amount)
+
+    def get_operation(
+        self,
+        *,
+        user_id: int,
+        operation_type: str,
+        related_entity: RelatedEntity,
+    ) -> LedgerEntry | None:
+        return self.ledger.get_operation(
+            user_id=user_id,
+            operation_type=operation_type,
+            related_entity_type=related_entity.entity_type,
+            related_entity_id=related_entity.entity_id,
+        )
 
     def list_ledger(self, user_id: int) -> list[LedgerEntry]:
         return self.ledger.list_for_user(user_id)

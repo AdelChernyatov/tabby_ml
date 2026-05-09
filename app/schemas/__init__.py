@@ -1,5 +1,11 @@
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.schemas.datasets import DatasetAnalyzeResponse, DatasetCreateResponse
+from app.schemas.inference import (
+    BatchPredictionResponse,
+    PredictionResult,
+    SinglePredictionRequest,
+    SinglePredictionResponse,
+)
 from app.schemas.training import (
     FakeTrainingRequest,
     TaskEnqueueResponse,
@@ -16,12 +22,16 @@ from app.schemas.wallet import (
 )
 
 __all__ = [
-    "LedgerEntryResponse",
+    "BatchPredictionResponse",
     "DatasetAnalyzeResponse",
     "DatasetCreateResponse",
     "FakeTrainingRequest",
+    "LedgerEntryResponse",
     "LoginRequest",
+    "PredictionResult",
     "RegisterRequest",
+    "SinglePredictionRequest",
+    "SinglePredictionResponse",
     "TaskEnqueueResponse",
     "TaskStatusResponse",
     "TokenResponse",

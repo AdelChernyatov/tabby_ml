@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["python", "-m", "app.api.server"]
+    command: ["/bin/sh", "-c", "python -m app.db.migrate && python -m app.api.server"]
     env_file:
       - .env
     environment:

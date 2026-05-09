@@ -73,6 +73,9 @@ def _init_state() -> None:
         "dataset": None,
         "feasibility": None,
         "job": None,
+        "single_prediction": None,
+        "batch_prediction": None,
+        "model_download": None,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -90,6 +93,9 @@ def _render_sidebar() -> None:
             st.session_state.dataset = None
             st.session_state.feasibility = None
             st.session_state.job = None
+            st.session_state.single_prediction = None
+            st.session_state.batch_prediction = None
+            st.session_state.model_download = None
             st.rerun()
     else:
         st.write("Не авторизован")
@@ -142,8 +148,8 @@ def _authenticate(
 
 
 def _render_workspace(client: TabbyApiClient) -> None:
-    overview_tab, dataset_tab, training_tab, billing_tab = st.tabs(
-        ["Обзор", "Датасет", "Обучение", "Баланс"],
+    overview_tab, dataset_tab, training_tab, inference_tab, billing_tab = st.tabs(
+        ["Обзор", "Датасет", "Обучение", "Инференс", "Баланс"],
     )
     with overview_tab:
         _render_profile(client)
@@ -151,6 +157,8 @@ def _render_workspace(client: TabbyApiClient) -> None:
         _render_dataset_upload(client)
     with training_tab:
         _render_training(client)
+    with inference_tab:
+        _render_inference(client)
     with billing_tab:
         _render_billing(client)
 
@@ -189,6 +197,9 @@ def _render_dataset_upload(client: TabbyApiClient) -> None:
             st.session_state.dataset = client.upload_dataset(dataset_file)
             st.session_state.feasibility = None
             st.session_state.job = None
+            st.session_state.single_prediction = None
+            st.session_state.batch_prediction = None
+            st.session_state.model_download = None
         except TabbyApiError as exc:
             st.error(str(exc))
 
@@ -267,6 +278,9 @@ def _render_training(client: TabbyApiClient) -> None:
                 dataset_id=dataset["dataset_id"],
                 target_column=target_column,
             )
+            st.session_state.single_prediction = None
+            st.session_state.batch_prediction = None
+            st.session_state.model_download = None
         except TabbyApiError as exc:
             st.error(str(exc))
 
@@ -324,6 +338,147 @@ def _render_feasibility(feasibility: dict) -> None:
             use_container_width=True,
             hide_index=True,
         )
+
+
+def _render_inference(client: TabbyApiClient) -> None:
+    st.subheader("Инференс")
+    job = st.session_state.job
+    dataset = st.session_state.dataset
+    if not job:
+        st.warning("Сначала запустите обучение и дождитесь завершения job.")
+        return
+
+    try:
+        job = client.training_job(int(job["job_id"]))
+        st.session_state.job = job
+    except TabbyApiError as exc:
+        st.error(str(exc))
+        return
+
+    if job.get("status") != "completed":
+        st.warning("Инференс доступен только для завершенной модели.")
+        return
+    if not dataset or dataset.get("dataset_id") != job.get("dataset_id"):
+        st.warning("Для текущей job нет schema датасета в сессии.")
+        return
+
+    st.caption(
+        f"job_id={job['job_id']} · {job['task_type']} · {job['model_type']}"
+    )
+    single_tab, batch_tab, export_tab = st.tabs(["Строка", "Batch", "Модель"])
+    feature_columns = [
+        column
+        for column in dataset.get("columns", [])
+        if column.get("name") != job.get("target_column")
+    ]
+
+    with single_tab:
+        _render_single_inference(client, job, feature_columns)
+    with batch_tab:
+        _render_batch_inference(client, job)
+    with export_tab:
+        _render_model_export(client, job)
+
+
+def _render_single_inference(
+    client: TabbyApiClient,
+    job: dict,
+    feature_columns: list[dict],
+) -> None:
+    with st.form("single-inference-form"):
+        features = {}
+        for column in feature_columns:
+            name = str(column["name"])
+            dtype = str(column.get("inferred_dtype", ""))
+            if _is_numeric_dtype(dtype):
+                features[name] = st.number_input(name, value=0.0)
+            else:
+                features[name] = st.text_input(name)
+        submitted = st.form_submit_button("Предсказать", use_container_width=True)
+
+    if submitted:
+        try:
+            st.session_state.single_prediction = client.predict_single(
+                job_id=int(job["job_id"]),
+                features=features,
+                idempotency_key=f"streamlit-single-{uuid4()}",
+            )
+        except TabbyApiError as exc:
+            st.error(str(exc))
+
+    prediction = st.session_state.single_prediction
+    if prediction:
+        result = prediction["result"]
+        st.metric("Prediction", result["prediction"])
+        if result.get("probabilities"):
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {"class": key, "probability": value}
+                        for key, value in result["probabilities"].items()
+                    ]
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+
+def _render_batch_inference(client: TabbyApiClient, job: dict) -> None:
+    uploaded = st.file_uploader(
+        "CSV или XLSX до 10 MB, максимум 5000 строк",
+        type=["csv", "xlsx"],
+        key="batch-inference-upload",
+    )
+    if uploaded and st.button("Запустить batch inference", use_container_width=True):
+        dataset_file = UploadedDatasetFile(
+            filename=uploaded.name,
+            content=uploaded.getvalue(),
+            content_type=uploaded.type or "application/octet-stream",
+        )
+        try:
+            st.session_state.batch_prediction = client.predict_batch(
+                job_id=int(job["job_id"]),
+                dataset_file=dataset_file,
+                idempotency_key=f"streamlit-batch-{uuid4()}",
+            )
+        except TabbyApiError as exc:
+            st.error(str(exc))
+
+    prediction = st.session_state.batch_prediction
+    if prediction:
+        st.metric("Строк", prediction["row_count"])
+        st.metric("Стоимость", _credits_label(int(prediction["price"])))
+        frame = pd.DataFrame(prediction["predictions"])
+        st.dataframe(frame, use_container_width=True)
+        st.download_button(
+            "Скачать CSV результата",
+            data=frame.to_csv(index=False).encode(),
+            file_name=f"predictions-job-{job['job_id']}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+
+def _render_model_export(client: TabbyApiClient, job: dict) -> None:
+    if st.button("Подготовить скачивание модели", use_container_width=True):
+        try:
+            st.session_state.model_download = client.download_model(int(job["job_id"]))
+        except TabbyApiError as exc:
+            st.error(str(exc))
+
+    downloaded = st.session_state.model_download
+    if downloaded:
+        st.download_button(
+            "Скачать .joblib",
+            data=downloaded.content,
+            file_name=downloaded.filename,
+            mime=downloaded.content_type,
+            use_container_width=True,
+        )
+
+
+def _is_numeric_dtype(dtype: str) -> bool:
+    return any(token in dtype for token in ("int", "float", "double"))
 
 
 def _render_billing(client: TabbyApiClient) -> None:

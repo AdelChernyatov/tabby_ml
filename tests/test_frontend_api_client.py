@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from app.frontend.api_client import (
     TabbyApiClient,
     TabbyApiError,
+    UploadedDatasetFile,
     training_endpoint,
 )
 
@@ -16,12 +17,19 @@ class FakeResponse:
         payload=None,
         text: str = "",
         reason: str = "",
+        content: bytes | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.status_code = status_code
         self.payload = payload
         self.text = text
         self.reason = reason
-        self.content = json.dumps(payload).encode() if payload is not None else b""
+        self.content = (
+            content
+            if content is not None
+            else json.dumps(payload).encode() if payload is not None else b""
+        )
+        self.headers = headers or {}
 
     def json(self):
         if self.payload is None:
@@ -117,6 +125,77 @@ class FrontendApiClientTestCase(unittest.TestCase):
                 "random_state": 42,
             },
         )
+
+    def test_predict_single_posts_features_and_idempotency_key(self) -> None:
+        session = Mock()
+        session.request.return_value = FakeResponse(200, {"result": {"prediction": 1}})
+        client = TabbyApiClient(
+            base_url="http://api.test",
+            token="token-1",
+            session=session,
+        )
+
+        client.predict_single(
+            job_id=7,
+            features={"feature_a": 1},
+            idempotency_key="idem-1",
+        )
+
+        args = session.request.call_args.args
+        kwargs = session.request.call_args.kwargs
+        self.assertEqual(args[0], "POST")
+        self.assertEqual(args[1], "http://api.test/inference/jobs/7/predict")
+        self.assertEqual(
+            kwargs["json"],
+            {
+                "idempotency_key": "idem-1",
+                "features": {"feature_a": 1},
+            },
+        )
+
+    def test_predict_batch_posts_file_and_idempotency_key(self) -> None:
+        session = Mock()
+        session.request.return_value = FakeResponse(200, {"predictions": []})
+        client = TabbyApiClient(
+            base_url="http://api.test",
+            token="token-1",
+            session=session,
+        )
+
+        client.predict_batch(
+            job_id=7,
+            dataset_file=UploadedDatasetFile("batch.csv", b"a\n1\n", "text/csv"),
+            idempotency_key="idem-1",
+        )
+
+        args = session.request.call_args.args
+        kwargs = session.request.call_args.kwargs
+        self.assertEqual(args[0], "POST")
+        self.assertEqual(args[1], "http://api.test/inference/jobs/7/batch")
+        self.assertEqual(kwargs["data"], {"idempotency_key": "idem-1"})
+        self.assertEqual(kwargs["files"]["file"][0], "batch.csv")
+
+    def test_download_model_returns_binary_file(self) -> None:
+        session = Mock()
+        session.request.return_value = FakeResponse(
+            200,
+            content=b"model-bytes",
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": 'attachment; filename="model.joblib"',
+            },
+        )
+        client = TabbyApiClient(
+            base_url="http://api.test",
+            token="token-1",
+            session=session,
+        )
+
+        downloaded = client.download_model(7)
+
+        self.assertEqual(downloaded.filename, "model.joblib")
+        self.assertEqual(downloaded.content, b"model-bytes")
+        self.assertEqual(downloaded.content_type, "application/octet-stream")
 
     def test_http_error_becomes_readable_client_error(self) -> None:
         session = Mock()

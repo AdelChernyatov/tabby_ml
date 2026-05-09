@@ -30,6 +30,13 @@ class UploadedDatasetFile:
     content_type: str
 
 
+@dataclass(frozen=True)
+class DownloadedFile:
+    filename: str
+    content: bytes
+    content_type: str
+
+
 class TabbyApiClient:
     def __init__(
         self,
@@ -123,6 +130,67 @@ class TabbyApiClient:
     def training_job(self, job_id: int) -> dict[str, Any]:
         return self._request("GET", f"/training/jobs/{job_id}")
 
+    def predict_single(
+        self,
+        *,
+        job_id: int,
+        features: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/inference/jobs/{job_id}/predict",
+            json={
+                "idempotency_key": idempotency_key,
+                "features": features,
+            },
+        )
+
+    def predict_batch(
+        self,
+        *,
+        job_id: int,
+        dataset_file: UploadedDatasetFile,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        files = {
+            "file": (
+                dataset_file.filename,
+                dataset_file.content,
+                dataset_file.content_type,
+            )
+        }
+        return self._request(
+            "POST",
+            f"/inference/jobs/{job_id}/batch",
+            data={"idempotency_key": idempotency_key},
+            files=files,
+        )
+
+    def predict_batch_csv(
+        self,
+        *,
+        job_id: int,
+        dataset_file: UploadedDatasetFile,
+        idempotency_key: str,
+    ) -> DownloadedFile:
+        files = {
+            "file": (
+                dataset_file.filename,
+                dataset_file.content,
+                dataset_file.content_type,
+            )
+        }
+        return self._request_file(
+            "POST",
+            f"/inference/jobs/{job_id}/batch.csv",
+            data={"idempotency_key": idempotency_key},
+            files=files,
+        )
+
+    def download_model(self, job_id: int) -> DownloadedFile:
+        return self._request_file("GET", f"/inference/jobs/{job_id}/model")
+
     def wallet(self) -> dict[str, Any]:
         return self._request("GET", "/wallet")
 
@@ -175,6 +243,45 @@ class TabbyApiClient:
         except ValueError as exc:
             raise TabbyApiError("API вернул некорректный JSON.") from exc
 
+    def _request_file(
+        self,
+        method: str,
+        path: str,
+        *,
+        auth_required: bool = True,
+        **kwargs: Any,
+    ) -> DownloadedFile:
+        headers = dict(kwargs.pop("headers", {}) or {})
+        if auth_required:
+            if not self.token:
+                raise TabbyApiError("Требуется авторизация.")
+            headers["Authorization"] = f"Bearer {self.token}"
+
+        try:
+            response = self.session.request(
+                method,
+                f"{self.base_url}{path}",
+                headers=headers,
+                timeout=30,
+                **kwargs,
+            )
+        except requests.RequestException as exc:
+            raise TabbyApiError(f"API недоступен: {exc}") from exc
+
+        if response.status_code >= 400:
+            raise TabbyApiError(_error_message(response))
+
+        return DownloadedFile(
+            filename=_filename_from_content_disposition(
+                response.headers.get("Content-Disposition", "")
+            ),
+            content=response.content,
+            content_type=response.headers.get(
+                "Content-Type",
+                "application/octet-stream",
+            ),
+        )
+
 
 def api_base_url_from_env() -> str:
     return os.getenv("TABBY_API_BASE_URL", DEFAULT_API_BASE_URL)
@@ -202,3 +309,11 @@ def _error_message(response: requests.Response) -> str:
 
     text = str(detail or response.reason or "Unknown error")
     return f"API error {response.status_code}: {text}"
+
+
+def _filename_from_content_disposition(value: str) -> str:
+    for part in value.split(";"):
+        key, _, raw_value = part.strip().partition("=")
+        if key.lower() == "filename" and raw_value:
+            return raw_value.strip('"')
+    return "download.bin"

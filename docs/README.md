@@ -3,7 +3,8 @@
 Tabby ML is an early-stage backend for an AutoML-light SaaS/MVP product. The
 repository currently provides local infrastructure, a FastAPI service, a
 Streamlit frontend, a Celery worker, persisted dataset uploads, and first-pass
-async training jobs for classical models on tabular data.
+async training jobs for classical models on tabular data, including persisted
+model artifacts and completed-model inference.
 
 ## Current Snapshot
 
@@ -13,8 +14,8 @@ Implemented today:
 - FastAPI application in `app/main.py` with `/`, `/health`, and auth endpoints:
   `POST /auth/register`, `POST /auth/login`, and `GET /auth/me`.
 - Streamlit frontend in `app/frontend/streamlit_app.py` for registration,
-  login, dataset upload, single-model training, metrics, wallet, topups, and
-  promo redemption.
+  login, dataset upload, single-model training, metrics, inference, model
+  download, wallet, topups, and promo redemption.
 - PostgreSQL-backed `User` model with a minimal repository and auth service.
 - Password hashing and compact HS256 JWT helpers in `app/core/security.py`.
 - Wallet and ledger-backed credit accounting with signup bonuses and local
@@ -30,14 +31,18 @@ Implemented today:
 - Training task endpoints for queue smoke checks, fake training jobs, and
   persisted async jobs for Linear Regression, Logistic Regression, Random
   Forest, and CatBoost, plus a feasibility probe endpoint.
+- Model artifacts stored as `.joblib` pipelines in MinIO with metadata in
+  PostgreSQL.
+- Paid inference endpoints for single-row prediction, batch JSON/CSV
+  prediction, and one-time paid model export.
+- Alembic migrations for database schema evolution.
 - Settings object in `app/config.py`.
 - Docker Compose stack with frontend, API, worker, PostgreSQL, Redis, MinIO,
   and MinIO bucket initialization.
 
 Not implemented yet:
 
-- model registry or model artifact storage;
-- prediction endpoints;
+- model registry;
 - automated best-model selection;
 - OpenAI SDK, Agents SDK, or Evals API integration.
 

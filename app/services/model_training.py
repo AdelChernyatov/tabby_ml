@@ -1,5 +1,9 @@
+from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
 from typing import Any
 
+import joblib
 import pandas as pd
 from catboost import CatBoostClassifier, CatBoostRegressor
 from sklearn.compose import ColumnTransformer
@@ -16,6 +20,7 @@ from sklearn.metrics import (
     recall_score,
 )
 from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
 from sqlalchemy.orm import Session
 
 from app.models.dataset import Dataset
@@ -26,6 +31,14 @@ from app.services.storage import ObjectStorageService
 
 class ModelTrainingError(ValueError):
     """Raised when a model cannot be trained from a persisted dataset."""
+
+
+@dataclass(frozen=True)
+class TrainingRunResult:
+    metrics: dict[str, Any]
+    artifact_bytes: bytes
+    artifact_size_bytes: int
+    artifact_checksum_sha256: str
 
 
 def _to_tfidf_text(value: Any) -> str:
@@ -47,6 +60,13 @@ class ModelTrainingRunner:
         self.analyzer = analyzer or DatasetAnalyzer()
 
     def train(self, job: TrainingJob, dataset: Dataset) -> dict[str, Any]:
+        return self.train_with_artifact(job, dataset).metrics
+
+    def train_with_artifact(
+        self,
+        job: TrainingJob,
+        dataset: Dataset,
+    ) -> TrainingRunResult:
         content = self.storage.get_bytes(dataset.object_key)
         _file_type, dataframe, _sheet_name = self.analyzer.load_dataframe(
             dataset.filename,
@@ -68,16 +88,28 @@ class ModelTrainingRunner:
             numeric_features,
             categorical_features,
         )
-        train_features = preprocessor.fit_transform(train_features)
-        test_features = preprocessor.transform(test_features)
-
         model = self._build_model(job.model_type, job.task_type, job.random_state)
-        model.fit(train_features, train_target)
-        predictions = model.predict(test_features)
+        pipeline = Pipeline(
+            [
+                ("preprocessor", preprocessor),
+                ("model", model),
+            ]
+        )
+        pipeline.fit(train_features, train_target)
+        predictions = pipeline.predict(test_features)
 
         if job.task_type == "regression":
-            return self._regression_metrics(test_target, predictions)
-        return self._classification_metrics(test_target, predictions)
+            metrics = self._regression_metrics(test_target, predictions)
+        else:
+            metrics = self._classification_metrics(test_target, predictions)
+
+        artifact_bytes = self._serialize_pipeline(pipeline)
+        return TrainingRunResult(
+            metrics=metrics,
+            artifact_bytes=artifact_bytes,
+            artifact_size_bytes=len(artifact_bytes),
+            artifact_checksum_sha256=sha256(artifact_bytes).hexdigest(),
+        )
 
     def _validate_dataframe(
         self,
@@ -174,6 +206,11 @@ class ModelTrainingRunner:
                 allow_writing_files=False,
             )
         raise ModelTrainingError(f"Unsupported training model: {task_type}/{model_type}")
+
+    def _serialize_pipeline(self, pipeline: Pipeline) -> bytes:
+        buffer = BytesIO()
+        joblib.dump(pipeline, buffer)
+        return buffer.getvalue()
 
     def _regression_metrics(self, actual, predicted) -> dict[str, float]:
         return {

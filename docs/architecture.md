@@ -32,10 +32,12 @@ supports:
   task, and model before launching full training;
 - persisted training job polling through `/training/jobs/{job_id}`;
 - metric and error display from the training job response;
+- an `Инференс` tab for completed jobs with single-row prediction, batch
+  prediction, CSV result download, and paid `.joblib` model download;
 - wallet, ledger, promo redemption, and local test topup flows.
 
 The frontend does not implement dataset history, job history, model comparison,
-prediction, admin promo management, or persistent browser token storage.
+admin promo management, or persistent browser token storage.
 
 ### API Service
 
@@ -47,6 +49,7 @@ Paths:
 - `app/api/v1/wallet.py` - wallet and ledger routes.
 - `app/api/v1/promo.py` - promo redemption and local admin promo routes.
 - `app/api/v1/datasets.py` - analyze-only dataset upload route.
+- `app/api/v1/inference.py` - completed-model inference and export routes.
 - `app/api/v1/training.py` - Celery-backed training job endpoints.
 
 The API service uses FastAPI. It currently exposes:
@@ -102,13 +105,25 @@ The API service uses FastAPI. It currently exposes:
   training job status, selected task/model type, metrics, and error details.
 - `GET /training/tasks/{task_id}` - returns Celery task status and, when
   complete, the task result or error.
+- `POST /inference/jobs/{job_id}/predict` - charges 1 credit and returns a
+  single prediction for a completed job.
+- `POST /inference/jobs/{job_id}/batch` - charges
+  `10 + ceil(rows / 100) * 5` credits and returns JSON batch predictions for
+  up to 5000 uploaded CSV/XLSX rows.
+- `POST /inference/jobs/{job_id}/batch.csv` - runs the same paid batch
+  prediction contract and returns CSV.
+- `GET /inference/jobs/{job_id}/model` - charges a one-time 50-credit export
+  fee per job and returns the stored `.joblib` pipeline artifact.
 
 Model-specific training endpoints run the same feasibility probe for the
 selected model before queueing the Celery task. If the probe does not find
 enough signal, the API charges only the 1-credit feasibility probe and rejects
 the full training request. If the probe passes, the API records an idempotent
 `feasibility_probe_charge`, charges the model-specific `training_charge`, and
-then queues the Celery task.
+then queues the Celery task. If worker execution later marks the job as failed,
+the original `training_charge` amount is credited back through an idempotent
+`training_refund` ledger entry. The feasibility probe charge remains charged
+because the probe already ran before queueing.
 
 Classification feasibility also diagnoses target selection mistakes before
 training. Numeric high-cardinality targets are rejected with a recommendation to
@@ -141,7 +156,21 @@ as `training_charge` debit ledger entries related to the created
 100-row, 10-column dataset, Random Forest costs 30, and CatBoost costs 60. The
 API scales that base price with
 `ceil(base_price * row_count / 100 * column_count / 10)` and enforces a minimum
-1-credit charge.
+1-credit charge. Inference billing uses `inference_charge` debit ledger entries
+keyed by a hash of job id, request kind, and caller-supplied idempotency key.
+Model export billing uses a one-time `model_export_charge` debit ledger entry
+related to the `training_job`.
+
+Model artifacts are stored through a dedicated boundary:
+
+- `app/models/model_artifact.py` - artifact metadata including MinIO key, type,
+  status, size, checksum, and owning training job.
+- `app/repositories/model_artifacts.py` - artifact persistence helpers.
+- `app/services/model_artifacts.py` - MinIO object key, upload, and retrieval
+  orchestration.
+
+The v1 artifact type is `pipeline_joblib`, a serialized scikit-learn `Pipeline`
+containing preprocessing and the trained estimator.
 
 Promo codes are stored and redeemed through the billing boundary:
 
@@ -152,11 +181,12 @@ Promo codes are stored and redeemed through the billing boundary:
 - `app/services/promo.py` - active/expiry/redeemed checks and
   `BillingService.credit(..., "promo_bonus", ...)` orchestration.
 
-The API creates the current SQLAlchemy metadata on startup for local MVP
-development. Alembic migrations are still planned. The API now connects to
-Redis through Celery to enqueue background tasks and to MinIO for persisted
-dataset uploads. Real model artifact storage, paid billing providers, and
-OpenAI APIs are not implemented.
+Alembic migrations now define the PostgreSQL schema. The API still calls
+`Base.metadata.create_all` during startup as a local MVP fallback, but schema
+changes should be added through Alembic revisions. The API connects to Redis
+through Celery to enqueue background tasks and to MinIO for persisted dataset
+uploads and model artifacts. Paid billing provider integration and OpenAI APIs
+are not implemented.
 
 The API configures application logging at startup and writes JSON lines to
 standard output. A FastAPI middleware assigns or propagates `X-Request-ID`, adds
@@ -181,13 +211,13 @@ broker and result backend. Implemented tasks are:
 - `training.fake_train` - sleeps briefly and returns fake model metrics for a
   supplied dataset id and target column.
 - `training.train_model` - loads a persisted dataset from MinIO, validates
-  training data, passes numeric features through unchanged, TF-IDF encodes
-  non-numeric features, trains the selected scikit-learn or CatBoost model,
-  writes compact metrics to PostgreSQL, and marks the training job completed or
-  failed.
+  training data, builds a preprocessing-plus-estimator pipeline, trains the
+  selected scikit-learn or CatBoost model, writes a `.joblib` model artifact to
+  MinIO, writes artifact metadata and compact metrics to PostgreSQL, and marks
+  the training job completed or failed.
 
-Paid billing provider integration, model artifact handling, prediction serving,
-and OpenAI Harness integration are not implemented yet.
+Paid billing provider integration and OpenAI Harness integration are not
+implemented yet.
 
 The worker shares the same JSON stdout logging configuration. Celery task
 lifecycle signals emit structured events for worker readiness, task start, task
@@ -261,7 +291,9 @@ The intended end-to-end flow is:
    training job. If it fails, full training is rejected without a full training
    charge.
 5. Worker consumes the job, loads the dataset from MinIO, trains the selected
-   model, and writes metrics/status to PostgreSQL.
-6. Future API endpoints expose model artifacts and predictions.
+   model, stores the `.joblib` pipeline in MinIO, and writes artifact
+   metadata, metrics, and status to PostgreSQL.
+6. API inference endpoints load completed model artifacts for paid predictions
+   and paid model export.
 7. OpenAI Harness can evaluate prompts, dataset handling, and workflow quality
    around these product flows once the contracts are implemented.

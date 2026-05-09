@@ -9,6 +9,7 @@ from app.api.v1 import (
     admin_promo_router,
     auth_router,
     datasets_router,
+    inference_router,
     promo_router,
     training_router,
     wallet_router,
@@ -44,6 +45,7 @@ app.include_router(promo_router)
 app.include_router(admin_promo_router)
 app.include_router(datasets_router)
 app.include_router(training_router)
+app.include_router(inference_router)
 
 
 @app.get("/")

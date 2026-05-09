@@ -1,8 +1,10 @@
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
+from sklearn.base import BaseEstimator, RegressorMixin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -20,13 +22,30 @@ from app.services.auth import AuthService
 from app.services.billing import (
     BillingService,
     InsufficientBalanceError,
+    RelatedEntity,
+    calculate_batch_inference_price,
     calculate_feasibility_probe_price,
+    calculate_model_export_price,
+    calculate_single_inference_price,
     calculate_training_price,
 )
 from app.services.datasets import DatasetPersistenceService
+from app.services.inference import InferenceError, InferenceService
+from app.services.model_artifacts import ModelArtifactService
+from app.services.model_training import TrainingRunResult
 from app.services.model_training import ModelTrainingError, ModelTrainingRunner
 from app.services.storage import ObjectStorageService
 from app.services.training import TrainingService
+from app.workers.tasks import train_model
+
+
+class FakeRegressor(BaseEstimator, RegressorMixin):
+    def fit(self, features, target):
+        self.fitted_ = True
+        return self
+
+    def predict(self, features):
+        return [44 for _ in range(features.shape[0])]
 
 
 def learnable_classification_csv(row_count: int = 80) -> bytes:
@@ -524,6 +543,32 @@ class ModelTrainingRunnerTestCase(unittest.TestCase):
 
         self.assertEqual(set(metrics), {"mae", "rmse", "r2"})
 
+    def test_training_runner_can_serialize_pipeline_artifact(self) -> None:
+        dataset = self._create_dataset(
+            b"feature_a,feature_b,target\n"
+            b"1,10,no\n2,20,yes\n3,30,no\n4,40,yes\n5,50,no\n6,60,yes\n"
+        )
+        job = self._create_job(dataset.id, "classification", "randomforest")
+
+        result = ModelTrainingRunner(
+            self.db,
+            storage=self.storage,
+        ).train_with_artifact(job, dataset)
+        artifact = ModelArtifactService(
+            self.db,
+            storage=self.storage,
+        ).save_pipeline_artifact(
+            job=job,
+            content=result.artifact_bytes,
+            checksum_sha256=result.artifact_checksum_sha256,
+        )
+
+        self.assertEqual(artifact.training_job_id, job.id)
+        self.assertEqual(artifact.artifact_type, "pipeline_joblib")
+        self.assertEqual(artifact.status, "active")
+        self.assertEqual(artifact.size_bytes, len(result.artifact_bytes))
+        self.assertIn(artifact.object_key, self.storage.objects)
+
     def test_missing_target_values_are_rejected(self) -> None:
         dataset = self._create_dataset(
             b"feature_a,feature_b,target\n1,10,0\n2,20,\n3,30,1\n"
@@ -549,7 +594,7 @@ class ModelTrainingRunnerTestCase(unittest.TestCase):
             b"1,10,11\n2,20,22\n3,30,33\n4,40,44\n5,50,55\n6,60,66\n"
         )
         job = self._create_job(dataset.id, "regression", "catboost")
-        catboost_cls.return_value.predict.return_value = [44, 55]
+        catboost_cls.return_value = FakeRegressor()
 
         metrics = ModelTrainingRunner(self.db, storage=self.storage).train(job, dataset)
 
@@ -598,6 +643,282 @@ class WorkerTaskStatusTestCase(unittest.TestCase):
         self.assertIsNotNone(reloaded)
         self.assertEqual(reloaded.status, "failed")
         self.assertEqual(reloaded.error, "Dataset file could not be parsed")
+
+    def test_failed_training_refunds_training_charge(self) -> None:
+        dataset = DatasetRepository(self.db).create(
+            user_id=self.user.id,
+            filename="bad.csv",
+            file_type="csv",
+            sheet_name=None,
+            object_key="datasets/bad.csv",
+            row_count=100,
+            column_count=10,
+            columns=[],
+            target_options=["target"],
+            preview=[],
+        )
+        job = TrainingJobRepository(self.db).create(
+            user_id=self.user.id,
+            dataset_id=dataset.id,
+            task_type="regression",
+            model_type="linreg",
+            target_column="target",
+            test_size=0.2,
+            random_state=42,
+        )
+        related_entity = RelatedEntity(
+            entity_type="training_job",
+            entity_id=str(job.id),
+        )
+        training_price = calculate_training_price(
+            task_type=job.task_type,
+            model_type=job.model_type,
+            row_count=dataset.row_count,
+            column_count=dataset.column_count,
+        )
+        billing = BillingService(self.db)
+        billing.charge(
+            self.user.id,
+            training_price,
+            "training_charge",
+            related_entity,
+        )
+
+        @contextmanager
+        def session_context():
+            yield self.db
+
+        with (
+            patch("app.workers.tasks.SessionLocal", session_context),
+            patch(
+                "app.services.model_training.ModelTrainingRunner.train_with_artifact",
+                side_effect=ModelTrainingError("Dataset file could not be parsed"),
+            ),
+        ):
+            with self.assertRaises(ModelTrainingError):
+                train_model.run(job.id)
+
+        reloaded = TrainingJobRepository(self.db).get_by_id(job.id)
+        wallet = billing.get_or_create_wallet(self.user.id)
+        ledger = billing.list_ledger(self.user.id)
+        refunds = [
+            entry for entry in ledger if entry.operation_type == "training_refund"
+        ]
+
+        self.assertIsNotNone(reloaded)
+        self.assertEqual(reloaded.status, "failed")
+        self.assertEqual(reloaded.error, "Dataset file could not be parsed")
+        self.assertEqual(wallet.balance, settings.signup_bonus_credits)
+        self.assertEqual(len(refunds), 1)
+        self.assertEqual(refunds[0].amount, training_price)
+        self.assertEqual(refunds[0].related_entity_id, str(job.id))
+
+    def test_artifact_save_failure_marks_job_failed_and_refunds_training_charge(
+        self,
+    ) -> None:
+        dataset = DatasetRepository(self.db).create(
+            user_id=self.user.id,
+            filename="training.csv",
+            file_type="csv",
+            sheet_name=None,
+            object_key="datasets/training.csv",
+            row_count=100,
+            column_count=10,
+            columns=[],
+            target_options=["target"],
+            preview=[],
+        )
+        job = TrainingJobRepository(self.db).create(
+            user_id=self.user.id,
+            dataset_id=dataset.id,
+            task_type="regression",
+            model_type="linreg",
+            target_column="target",
+            test_size=0.2,
+            random_state=42,
+        )
+        related_entity = RelatedEntity(
+            entity_type="training_job",
+            entity_id=str(job.id),
+        )
+        training_price = calculate_training_price(
+            task_type=job.task_type,
+            model_type=job.model_type,
+            row_count=dataset.row_count,
+            column_count=dataset.column_count,
+        )
+        billing = BillingService(self.db)
+        billing.charge(
+            self.user.id,
+            training_price,
+            "training_charge",
+            related_entity,
+        )
+
+        @contextmanager
+        def session_context():
+            yield self.db
+
+        training_result = TrainingRunResult(
+            metrics={"r2": 1.0},
+            artifact_bytes=b"model",
+            artifact_size_bytes=5,
+            artifact_checksum_sha256="0" * 64,
+        )
+        with (
+            patch("app.workers.tasks.SessionLocal", session_context),
+            patch(
+                "app.services.model_training.ModelTrainingRunner.train_with_artifact",
+                return_value=training_result,
+            ),
+            patch(
+                "app.services.model_artifacts.ModelArtifactService.save_pipeline_artifact",
+                side_effect=RuntimeError("artifact write failed"),
+            ),
+        ):
+            with self.assertRaises(RuntimeError):
+                train_model.run(job.id)
+
+        reloaded = TrainingJobRepository(self.db).get_by_id(job.id)
+        wallet = billing.get_or_create_wallet(self.user.id)
+        refunds = [
+            entry
+            for entry in billing.list_ledger(self.user.id)
+            if entry.operation_type == "training_refund"
+        ]
+        self.assertIsNotNone(reloaded)
+        self.assertEqual(reloaded.status, "failed")
+        self.assertEqual(reloaded.error, "artifact write failed")
+        self.assertEqual(wallet.balance, settings.signup_bonus_credits)
+        self.assertEqual(len(refunds), 1)
+
+
+class InferenceServiceTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        self.SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+        self.db = self.SessionLocal()
+        AuthService(self.db).register(email="user@example.com", password="password123")
+        self.user = self.db.query(User).filter_by(email="user@example.com").one()
+        self.storage = FakeStorage()
+
+    def tearDown(self) -> None:
+        self.db.close()
+
+    def _create_completed_job(self):
+        dataset = DatasetPersistenceService(
+            self.db,
+            storage=self.storage,
+        ).create_dataset(self.user.id, "training.csv", learnable_classification_csv())
+        job = TrainingJobRepository(self.db).create(
+            user_id=self.user.id,
+            dataset_id=dataset.id,
+            task_type="classification",
+            model_type="logreg",
+            target_column="target",
+            test_size=0.25,
+            random_state=42,
+        )
+        result = ModelTrainingRunner(
+            self.db,
+            storage=self.storage,
+        ).train_with_artifact(job, dataset)
+        ModelArtifactService(self.db, storage=self.storage).save_pipeline_artifact(
+            job=job,
+            content=result.artifact_bytes,
+            checksum_sha256=result.artifact_checksum_sha256,
+        )
+        TrainingJobRepository(self.db).mark_completed(job, result.metrics)
+        return dataset, job
+
+    def _service(self) -> InferenceService:
+        return InferenceService(
+            self.db,
+            artifact_service=ModelArtifactService(self.db, storage=self.storage),
+        )
+
+    def test_single_inference_charges_once_per_idempotency_key(self) -> None:
+        _dataset, job = self._create_completed_job()
+
+        first = self._service().predict_single(
+            user_id=self.user.id,
+            job_id=job.id,
+            features={"feature_a": 70, "feature_b": 700},
+            idempotency_key="single-1",
+        )
+        second = self._service().predict_single(
+            user_id=self.user.id,
+            job_id=job.id,
+            features={"feature_a": 70, "feature_b": 700},
+            idempotency_key="single-1",
+        )
+
+        wallet = BillingService(self.db).get_or_create_wallet(self.user.id)
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        charges = [
+            entry for entry in ledger if entry.operation_type == "inference_charge"
+        ]
+        self.assertEqual(first.price, calculate_single_inference_price())
+        self.assertEqual(second.result.prediction, first.result.prediction)
+        self.assertIsNotNone(first.result.probabilities)
+        self.assertEqual(len(charges), 1)
+        self.assertEqual(
+            wallet.balance,
+            settings.signup_bonus_credits - calculate_single_inference_price(),
+        )
+
+    def test_batch_inference_returns_predictions_and_charges_by_row_count(self) -> None:
+        _dataset, job = self._create_completed_job()
+
+        result = self._service().predict_batch(
+            user_id=self.user.id,
+            job_id=job.id,
+            filename="batch.csv",
+            content=b"feature_a,feature_b\n70,700\n10,100\n",
+            idempotency_key="batch-1",
+        )
+
+        self.assertEqual(result.row_count, 2)
+        self.assertEqual(result.price, calculate_batch_inference_price(2))
+        self.assertEqual(len(result.rows), 2)
+        self.assertIn("prediction", result.rows[0])
+
+    def test_model_export_charges_once_per_job(self) -> None:
+        _dataset, job = self._create_completed_job()
+
+        first = self._service().export_model(user_id=self.user.id, job_id=job.id)
+        second = self._service().export_model(user_id=self.user.id, job_id=job.id)
+
+        wallet = BillingService(self.db).get_or_create_wallet(self.user.id)
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        charges = [
+            entry for entry in ledger if entry.operation_type == "model_export_charge"
+        ]
+        self.assertEqual(first.content, second.content)
+        self.assertEqual(first.price, calculate_model_export_price())
+        self.assertEqual(len(charges), 1)
+        self.assertEqual(
+            wallet.balance,
+            settings.signup_bonus_credits - calculate_model_export_price(),
+        )
+
+    def test_invalid_feature_schema_is_rejected_without_charge(self) -> None:
+        _dataset, job = self._create_completed_job()
+
+        with self.assertRaises(InferenceError):
+            self._service().predict_single(
+                user_id=self.user.id,
+                job_id=job.id,
+                features={"feature_a": 70},
+                idempotency_key="bad-1",
+            )
+
+        ledger = BillingService(self.db).list_ledger(self.user.id)
+        self.assertEqual(
+            len([entry for entry in ledger if entry.operation_type == "inference_charge"]),
+            0,
+        )
 
 
 if __name__ == "__main__":
