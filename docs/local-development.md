@@ -19,6 +19,32 @@ Create a local `.env` from the example file:
 cp .env.example .env
 ```
 
+## Secrets
+
+The checked-in `.env.example` values are local development defaults. Do not
+commit real secrets in `.env`.
+
+For a private local JWT signing key, generate a random value:
+
+```sh
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Put the generated value in `.env`:
+
+```env
+AUTH_SECRET_KEY=<generated-value>
+```
+
+For local-only Docker Compose runs, the example PostgreSQL and MinIO passwords
+can be left as-is. If the stack is shared, exposed outside the machine, or used
+with non-local data, replace these values in `.env` as well:
+
+```env
+POSTGRES_PASSWORD=<generated-value>
+MINIO_ROOT_PASSWORD=<generated-value>
+```
+
 Important settings:
 
 - `APP_ENV` - environment label included in application logs.
@@ -51,9 +77,6 @@ Important settings:
   `code:credits:active|inactive:expires_at` format. Leave `expires_at` empty
   for no expiry, or use an ISO 8601 datetime.
 - `WORKER_POLL_INTERVAL` - worker heartbeat interval in seconds.
-
-Do not commit real secrets. The checked-in `.env.example` values are local
-development defaults only.
 
 ## Run The Stack
 
